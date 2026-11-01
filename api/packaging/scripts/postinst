@@ -1,0 +1,34 @@
+#!/bin/sh
+set -e
+
+if ! getent passwd pulse >/dev/null; then
+    useradd --system --home-dir /var/lib/pulse --shell /usr/sbin/nologin pulse
+fi
+install -d -o pulse -g pulse -m 0750 /var/lib/pulse
+
+CONFIG=/etc/pulse/config.toml
+if grep -q CHANGE_ME_ENCRYPTION_KEY "$CONFIG"; then
+    sed -i "s|CHANGE_ME_ENCRYPTION_KEY|$(head -c 32 /dev/urandom | base64)|" "$CONFIG"
+fi
+if grep -q CHANGE_ME_JWT_SECRET "$CONFIG"; then
+    sed -i "s|CHANGE_ME_JWT_SECRET|$(head -c 48 /dev/urandom | base64 | tr -d '\n/+=')|" "$CONFIG"
+fi
+chown root:pulse "$CONFIG"
+chmod 0640 "$CONFIG"
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl enable pulse.service >/dev/null 2>&1 || true
+fi
+
+# Create the local database (skipped when database_url points elsewhere), then
+# start or restart the service. A database problem must not fail the install.
+if /usr/lib/pulse/setup-db && [ -d /run/systemd/system ]; then
+    if systemctl is-active --quiet pulse.service; then
+        systemctl try-restart pulse.service
+    else
+        systemctl start pulse.service || echo "pulse: service failed to start; see: journalctl -u pulse" >&2
+    fi
+else
+    echo "pulse installed. Once the database is reachable: sudo systemctl start pulse"
+fi

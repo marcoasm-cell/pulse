@@ -1,0 +1,29 @@
+#!/usr/bin/env ruby
+# Starts pulse: applies pending migrations, then runs Puma, which serves the
+# API and the web app and runs the task dispatcher.
+require_relative "../lib/pulse/version"
+
+USAGE = "usage: pulse [--config PATH]".freeze
+
+args = ARGV.dup
+while (arg = args.shift)
+  case arg
+  when "-c", "--config"
+    ENV["PULSE_CONFIG"] = args.shift || abort(USAGE)
+  when "-V", "--version"
+    puts "pulse #{Pulse::VERSION}"
+    exit
+  else
+    warn "unknown argument: #{arg}\n#{USAGE}"
+    exit 2
+  end
+end
+
+Dir.chdir(File.expand_path("..", __dir__))
+ENV["RAILS_ENV"] ||= "production"
+ENV["BUNDLE_GEMFILE"] = File.expand_path("Gemfile")
+
+system(Gem.ruby, "bin/rails", "db:migrate") || abort("pulse: database migration failed")
+
+require "bundler/setup"
+exec Gem.ruby, Gem.bin_path("puma", "puma"), "-C", "config/puma.rb"

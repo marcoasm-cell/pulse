@@ -1,0 +1,42 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    # The packages need a glibc at least as new as the build machine's, so build on
+    # the oldest runner that covers the distros you target.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # Runs fpm; the packages get their own Ruby, built by ruby-build.
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libyaml-dev libffi-dev libssl-dev zlib1g-dev
+          gem install fpm --no-document
+          git clone --depth 1 https://github.com/rbenv/ruby-build.git "$RUNNER_TEMP/ruby-build"
+          echo "$RUNNER_TEMP/ruby-build/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: dist/ruby-*
+          key: ruby-${{ runner.os }}-${{ hashFiles('api/.ruby-version') }}
+      - run: pnpm install --frozen-lockfile
+      - run: make package
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.deb
+            dist/*.rpm

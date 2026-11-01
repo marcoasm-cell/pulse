@@ -1,0 +1,10 @@
+# Config for `bin/rails test`. PULSE_DATABASE_URL overrides database_url (CI).
+database_url = "postgres:///pulse_test"
+encryption_key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+jwt_secret = "test-secret-test-secret-test-secret-0123"
+projects_dir = "../tmp/test-projects"
+
+[git]
+author_name = "Pulse"
+author_email = "pulse@test"
+

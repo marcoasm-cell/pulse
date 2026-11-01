@@ -1,0 +1,44 @@
+# Address the HTTP API listens on.
+listen = "0.0.0.0:8080"
+
+# PostgreSQL connection string. The default uses the local server over its Unix
+# socket with peer auth (no password); the installer creates the role and database.
+# To use another server instead, e.g.:
+#   database_url = "postgres://pulse:secret@db.example.com:5432/pulse"
+database_url = "postgres://pulse@localhost/pulse?host=/var/run/postgresql"
+
+# Generated on first install. Changing encryption_key makes stored provider and
+# git tokens unreadable; changing jwt_secret logs everyone out.
+encryption_key = "CHANGE_ME_ENCRYPTION_KEY"
+jwt_secret = "CHANGE_ME_JWT_SECRET"
+jwt_ttl_hours = 168
+
+# Set to false once your users are registered.
+allow_registration = true
+
+# Where project repositories are cloned, one folder per repository named after it.
+# Defaults to $HOME/dev/pulse of the user running pulse (/var/lib/pulse/dev/pulse
+# for the installed service).
+# projects_dir = "/var/lib/pulse/dev/pulse"
+
+[scheduler]
+# How often to look for queued tasks (cron with seconds: sec min hour day month weekday).
+dispatch_cron = "*/15 * * * * *"
+# Max tasks running at once across all projects (always at most one per project).
+max_parallel_tasks = 4
+task_timeout_minutes = 60
+
+[git]
+author_name = "Pulse"
+author_email = "pulse@localhost"
+
+# CLIs that run the prompts. Pulse adds `--model <model>` (if set) and `-p <prompt>`,
+# runs them inside the project folder, and passes the user's token as
+# ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN (Claude Code) or GEMINI_API_KEY (Gemini).
+[providers.claude_code]
+command = "claude"
+args = ["--permission-mode", "acceptEdits"]
+
+[providers.gemini]
+command = "gemini"
+args = ["--yolo"]

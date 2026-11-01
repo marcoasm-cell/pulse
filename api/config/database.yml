@@ -1,0 +1,17 @@
+# The connection string comes from database_url in the pulse config
+# (/etc/pulse/config.toml when installed, ../dev.toml in development,
+# test/pulse.toml in tests), or PULSE_DATABASE_URL.
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  url: <%= Pulse.settings.database_url %>
+  max_connections: 10
+
+development:
+  <<: *default
+
+test:
+  <<: *default
+
+production:
+  <<: *default

@@ -1,0 +1,67 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { api } from '#lib/api.ts';
+	import { message } from '#lib/format.ts';
+
+	let form = $state({ name: '', repo_url: '' });
+	let busy = $state(false);
+	let error = $state('');
+
+	async function submit(e: SubmitEvent) {
+		e.preventDefault();
+		busy = true;
+		error = '';
+		try {
+			const project = await api.createProject(form);
+			goto(`/projects/${project.id}`);
+		} catch (err) {
+			error = message(err);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<div class="page-head">
+	<div>
+		<a href="/projects">← Projects</a>
+		<h1>New project</h1>
+		<p class="muted">The repository is checked right away, then cloned in the background.</p>
+	</div>
+</div>
+
+<form class="card" onsubmit={submit}>
+	<label>Name <input bind:value={form.name} required placeholder="Website" /></label>
+	<label>
+		Repository URL
+		<input bind:value={form.repo_url} required placeholder="https://github.com/org/repo.git" />
+		<span class="muted hint">https://, ssh:// or git@. Needs a dev or main branch.</span>
+	</label>
+	{#if error}<p class="error">{error}</p>{/if}
+	<div class="buttons">
+		<a class="button" href="/projects">Cancel</a>
+		<button class="primary" disabled={busy}>{busy ? 'Checking repository…' : 'Create project'}</button>
+	</div>
+</form>
+
+<style>
+	form {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		max-width: 32rem;
+		padding: 1.5rem;
+	}
+	.hint {
+		font-size: 0.75rem;
+		font-weight: 400;
+	}
+	.buttons {
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.5rem;
+	}
+	p {
+		margin: 0;
+	}
+</style>

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Builds the .deb and .rpm into dist/: a Ruby runtime, the API with its gems and
+# the web app under /usr/lib/pulse, plus the systemd unit, config and setup-db.
+# Run `make package` from the repo root (it builds the web app first).
+#
+# Needs ruby-build, fpm (gem install fpm) and Ruby's build dependencies; the rpm
+# also needs rpmbuild. The packages need a glibc at least as new as the build
+# machine's, so build on the oldest distro you target.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+API=$ROOT/api
+DIST=$ROOT/dist
+RUBY_VERSION=$(cat "$API/.ruby-version")
+VERSION=$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$API/lib/pulse/version.rb")
+PREFIX=/usr/lib/pulse
+FORMATS=${FORMATS:-deb rpm}
+
+if [ ! -f "$ROOT/web/build/index.html" ]; then
+    echo "web/build is missing; run 'make web' first" >&2
+    exit 1
+fi
+
+# Ruby is built once per version and reused; load-relative makes it relocatable.
+RUBY_DIR=$DIST/ruby-$RUBY_VERSION
+if [ ! -x "$RUBY_DIR/bin/ruby" ]; then
+    RUBY_CONFIGURE_OPTS="--enable-load-relative --disable-install-doc" \
+        ruby-build "$RUBY_VERSION" "$RUBY_DIR"
+fi
+
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+
+install -d "$STAGE$PREFIX" "$STAGE/usr/bin" "$STAGE/etc/pulse" "$STAGE/usr/lib/systemd/system"
+cp -a "$RUBY_DIR" "$STAGE$PREFIX/ruby"
+rm -rf "$STAGE$PREFIX"/ruby/lib/ruby/gems/*/cache/*
+
+# The app keeps its place next to web/build, as in the repository.
+mkdir -p "$STAGE$PREFIX/api" "$STAGE$PREFIX/web"
+tar -C "$API" -c \
+    --exclude=./test --exclude=./log --exclude=./tmp --exclude=./vendor/bundle \
+    --exclude=./.bundle --exclude=./packaging --exclude=./postman . |
+    tar -C "$STAGE$PREFIX/api" -x
+cp -a "$ROOT/web/build" "$STAGE$PREFIX/web/build"
+
+RUBY=$STAGE$PREFIX/ruby/bin/ruby
+(
+    cd "$STAGE$PREFIX/api"
+    "$RUBY" "$STAGE$PREFIX/ruby/bin/bundle" config set --local deployment true
+    "$RUBY" "$STAGE$PREFIX/ruby/bin/bundle" config set --local without "development test"
+    "$RUBY" "$STAGE$PREFIX/ruby/bin/bundle" install --jobs 4 --quiet
+    rm -rf vendor/bundle/ruby/*/cache
+)
+
+cat > "$STAGE/usr/bin/pulse" <<SH
+#!/bin/sh
+exec $PREFIX/ruby/bin/ruby $PREFIX/api/bin/pulse "\$@"
+SH
+chmod 755 "$STAGE/usr/bin/pulse"
+install -m 640 "$API/packaging/config.toml" "$STAGE/etc/pulse/config.toml"
+install -m 755 "$API/packaging/setup-db" "$STAGE$PREFIX/setup-db"
+install -m 644 "$API/packaging/pulse.service" "$STAGE/usr/lib/systemd/system/pulse.service"
+
+mkdir -p "$DIST"
+common=(
+    -s dir -n pulse -v "$VERSION" --iteration 1 -a native
+    --description "Runs AI coding tasks (Claude Code / Gemini) against git projects on a schedule"
+    --maintainer "Marco Marques <marcomarques@projectbox.pt>" --license Proprietary
+    --config-files /etc/pulse/config.toml
+    --after-install "$API/packaging/scripts/postinst"
+    --before-remove "$API/packaging/scripts/prerm"
+    -C "$STAGE" --force
+)
+for format in $FORMATS; do
+    case $format in
+        deb) fpm "${common[@]}" -t deb -p "$DIST/pulse_${VERSION}-1_amd64.deb" \
+                -d git -d postgresql -d util-linux \
+                -d libyaml-0-2 -d "libffi8 | libffi7" -d libssl3 -d zlib1g -d libcrypt1 \
+                usr etc ;;
+        rpm) fpm "${common[@]}" -t rpm -p "$DIST/pulse-${VERSION}-1.x86_64.rpm" \
+                -d git -d postgresql-server -d util-linux \
+                -d libyaml -d libffi -d openssl-libs -d zlib -d libxcrypt \
+                usr etc ;;
+    esac
+done
+ls -l "$DIST"/*.deb "$DIST"/*.rpm 2>/dev/null || true

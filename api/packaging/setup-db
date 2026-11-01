@@ -1,0 +1,48 @@
+#!/bin/sh
+# Creates the local PostgreSQL role and database for pulse (peer auth, no password).
+# Run by the package installer; safe to re-run by hand: sudo /usr/lib/pulse/setup-db
+set -eu
+
+CONFIG=/etc/pulse/config.toml
+DEFAULT_URL="postgres://pulse@localhost/pulse?host=/var/run/postgresql"
+
+# Leave custom/remote databases alone.
+if ! grep -qF "database_url = \"$DEFAULT_URL\"" "$CONFIG"; then
+    echo "pulse: database_url points to a custom database; skipping local database setup."
+    exit 0
+fi
+
+if ! getent passwd postgres >/dev/null || ! command -v psql >/dev/null; then
+    echo "pulse: PostgreSQL is not installed; skipping local database setup." >&2
+    exit 1
+fi
+
+# RHEL/Fedora don't create or start a cluster on install; Debian/Ubuntu do.
+if command -v postgresql-setup >/dev/null && [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then
+    postgresql-setup --initdb
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl enable --now postgresql.service >/dev/null 2>&1 || true
+fi
+
+as_postgres() {
+    (cd / && runuser -u postgres -- "$@")
+}
+
+i=0
+until as_postgres pg_isready -q -h /var/run/postgresql; do
+    i=$((i + 1))
+    if [ "$i" -ge 30 ]; then
+        echo "pulse: PostgreSQL is not accepting connections; run 'sudo /usr/lib/pulse/setup-db' once it is." >&2
+        exit 1
+    fi
+    sleep 1
+done
+
+if [ "$(as_postgres psql -h /var/run/postgresql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'pulse'")" != "1" ]; then
+    as_postgres createuser -h /var/run/postgresql pulse
+fi
+if [ "$(as_postgres psql -h /var/run/postgresql -tAc "SELECT 1 FROM pg_database WHERE datname = 'pulse'")" != "1" ]; then
+    as_postgres createdb -h /var/run/postgresql -O pulse pulse
+fi
+echo "pulse: database 'pulse' is ready."

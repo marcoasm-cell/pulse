@@ -1,0 +1,30 @@
+[Unit]
+Description=Pulse API and task runner
+After=network-online.target postgresql.service
+Wants=postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pulse
+Group=pulse
+Environment=HOME=/var/lib/pulse
+Environment=RAILS_ENV=production
+Environment=BOOTSNAP_CACHE_DIR=/var/cache/pulse
+ExecStart=/usr/bin/pulse --config /etc/pulse/config.toml
+Restart=on-failure
+RestartSec=5
+# Let running tasks be cancelled cleanly on stop.
+KillMode=mixed
+TimeoutStopSec=30
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=pulse
+StateDirectoryMode=0750
+CacheDirectory=pulse
+
+[Install]
+WantedBy=multi-user.target

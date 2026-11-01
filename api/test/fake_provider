@@ -1,0 +1,15 @@
+#!/bin/sh
+# Test stand-in for a provider CLI: called as `fake_provider [--model M] -p PROMPT`.
+# The prompt says what to do: "write <file>", "fail", "sleep" or anything else (no changes).
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p) prompt="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+case "$prompt" in
+    write\ *) file=$(echo "$prompt" | head -n1 | cut -d' ' -f2); echo "token=$ANTHROPIC_API_KEY" > "$file"; echo "wrote $file" ;;
+    fail*) echo "partial output"; echo "boom" >&2; exit 3 ;;
+    sleep*) sleep 30 ;;
+    *) echo "nothing to do" ;;
+esac

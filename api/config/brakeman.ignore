@@ -1,0 +1,16 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "9258ae67f9eb66b116e5d62e0dcd2aa3f0b8bdab2a03121f8c855bd4a3e01ce1",
+      "check_name": "FileAccess",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/api/projects_controller.rb",
+      "line": 55,
+      "code": "FileUtils.rm_rf(current_projects.find(params[:id]).dir)",
+      "note": "The path is <projects_dir>/<repo_name> of a project the user owns; repo_name was validated as a plain folder name when the project was created."
+    }
+  ],
+  "brakeman_version": "8.1.0"
+}

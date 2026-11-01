@@ -1,0 +1,12 @@
+/dev.toml
+/data/
+/dist/
+/target/
+node_modules/
+
+/api/.bundle/
+/api/vendor/bundle/
+/api/log/*
+!/api/log/.keep
+/api/tmp/*
+!/api/tmp/.keep

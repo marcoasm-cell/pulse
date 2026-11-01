@@ -1,0 +1,224 @@
+<script lang="ts">
+	import { api, type Project, type Task } from '#lib/api.ts';
+	import { message } from '#lib/format.ts';
+	import Icon from '#lib/Icon.svelte';
+	import StatusBadge from '#lib/StatusBadge.svelte';
+	import TaskItem from '#lib/TaskItem.svelte';
+
+	type Filter = 'all' | 'active' | 'review';
+
+	let tasks = $state<Task[]>([]);
+	let projects = $state<Project[]>([]);
+	let loaded = $state(false);
+	let error = $state('');
+	let filter = $state<Filter>('all');
+	let form = $state({ project_id: 0, prompt: '' });
+	let busy = $state(false);
+
+	async function load() {
+		try {
+			[tasks, projects] = await Promise.all([
+				// Reviewed and rejected tasks are done with; they only show on the project page.
+				api.tasks({ exclude_status: 'reviewed,rejected', limit: 500 }),
+				api.projects()
+			]);
+			loaded = true;
+		} catch (err) {
+			error = message(err);
+		}
+	}
+
+	async function create(e: SubmitEvent) {
+		e.preventDefault();
+		busy = true;
+		error = '';
+		try {
+			await api.createTask(form);
+			form.prompt = '';
+			await load();
+		} catch (err) {
+			error = message(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	$effect(() => {
+		load();
+		const timer = setInterval(load, 4000);
+		return () => clearInterval(timer);
+	});
+
+	const ready = $derived(projects.filter((p) => p.status === 'ready'));
+	$effect(() => {
+		if (!form.project_id && ready.length) form.project_id = ready[0].id;
+	});
+
+	const matches: Record<Filter, (t: Task) => boolean> = {
+		all: () => true,
+		active: (t) => t.status === 'queued' || t.status === 'running',
+		review: (t) => t.status === 'completed' || t.status === 'failed'
+	};
+	// Running first, then the queue in pickup order, then the newest finished.
+	const rank = (t: Task) => (t.status === 'running' ? 0 : t.status === 'queued' ? 1 : 2);
+	const order = (a: Task, b: Task) =>
+		rank(a) - rank(b) ||
+		(rank(a) === 1 ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at));
+
+	const groups = $derived(
+		projects
+			.map((project) => ({
+				project,
+				tasks: tasks.filter((t) => t.project_id === project.id && matches[filter](t)).sort(order)
+			}))
+			.filter((g) => g.tasks.length > 0)
+			.sort((a, b) => rank(a.tasks[0]) - rank(b.tasks[0]) || a.project.name.localeCompare(b.project.name))
+	);
+	const counts = $derived({
+		all: tasks.length,
+		active: tasks.filter(matches.active).length,
+		review: tasks.filter(matches.review).length
+	});
+</script>
+
+<div class="page-head">
+	<div>
+		<h1>Tasks</h1>
+		<p class="muted">Everything not yet reviewed or rejected, by project.</p>
+	</div>
+</div>
+
+<form class="card new" onsubmit={create}>
+	<textarea rows="2" placeholder="What should the agent do?" bind:value={form.prompt} required
+	></textarea>
+	<div class="row">
+		<select bind:value={form.project_id} required aria-label="Project">
+			{#each ready as p (p.id)}
+				<option value={p.id}>{p.name}</option>
+			{:else}
+				<option value={0} disabled>No ready projects</option>
+			{/each}
+		</select>
+		<button class="primary" disabled={busy || !form.project_id}>
+			<Icon name="plus" size={16} /> Queue task
+		</button>
+	</div>
+</form>
+
+{#if error}<p class="error">{error}</p>{/if}
+
+<div class="filters" role="tablist">
+	{#each [['all', 'All'], ['active', 'Running & queued'], ['review', 'To review']] as const as [key, label] (key)}
+		<button role="tab" aria-selected={filter === key} class:on={filter === key} onclick={() => (filter = key)}>
+			{label} <span class="n">{counts[key]}</span>
+		</button>
+	{/each}
+</div>
+
+{#each groups as g (g.project.id)}
+	<section class="card group fade-up">
+		<header>
+			<a href="/projects/{g.project.id}" class="name">{g.project.name}</a>
+			<StatusBadge status={g.project.status} />
+			<span class="muted small">
+				{g.tasks.length} task{g.tasks.length === 1 ? '' : 's'}{g.project.branch
+					? ` · ${g.project.branch}`
+					: ''}
+			</span>
+		</header>
+		<ul>
+			{#each g.tasks as t (t.id)}
+				<TaskItem task={t} onchange={load} />
+			{/each}
+		</ul>
+	</section>
+{:else}
+	<div class="card empty muted">
+		{#if !loaded}
+			Loading…
+		{:else if filter === 'all'}
+			Nothing here. Every task has been reviewed. 🎉
+		{:else}
+			No tasks match this filter.
+		{/if}
+	</div>
+{/each}
+
+<style>
+	.new {
+		display: flex;
+		flex-direction: column;
+		gap: 0.6rem;
+		margin-bottom: 1.5rem;
+	}
+	.new textarea {
+		resize: vertical;
+	}
+	.row {
+		display: flex;
+		gap: 0.6rem;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+	}
+	.row button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.filters {
+		display: flex;
+		gap: 0.4rem;
+		margin-bottom: 1rem;
+		flex-wrap: wrap;
+	}
+	.filters button {
+		border-radius: 999px;
+		padding: 0.3rem 0.85rem;
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+	.filters button.on {
+		background: var(--accent-bg);
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.n {
+		margin-left: 0.25rem;
+		font-variant-numeric: tabular-nums;
+		opacity: 0.8;
+	}
+	.group {
+		padding: 0;
+		margin-bottom: 1rem;
+		overflow: hidden;
+	}
+	.group header {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.75rem 1rem;
+		border-bottom: 1px solid var(--border);
+		background: var(--muted-bg);
+	}
+	.name {
+		font-weight: 700;
+		color: var(--text);
+		text-decoration: none;
+	}
+	.name:hover {
+		color: var(--accent);
+	}
+	.small {
+		font-size: 0.8rem;
+		margin-left: auto;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+	}
+	.empty {
+		padding: 2rem;
+		text-align: center;
+	}
+</style>
