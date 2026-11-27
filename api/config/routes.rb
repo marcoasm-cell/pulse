@@ -8,19 +8,31 @@ Rails.application.routes.draw do
     resource :me, only: %i[show update], controller: "me" do
       get "settings" => "me#settings"
       put "settings" => "me#update_settings"
+      get "integrations" => "integrations#index"
+      put "integrations/:source" => "integrations#update"
+      get "integrations/:source/projects" => "integrations#projects"
+      delete "integrations/:source" => "integrations#destroy"
+      get "git_hosts" => "git_hosts#index"
+      post "git_hosts" => "git_hosts#create"
+      patch "git_hosts/:id" => "git_hosts#update"
+      delete "git_hosts/:id" => "git_hosts#destroy"
     end
 
     resources :users, only: %i[index show create update]
 
     resources :projects, only: %i[index show create update destroy] do
       post "clone", on: :member, action: :reclone
+      get "assignees", on: :member
       resources :members, only: %i[index update destroy], controller: "project_members"
+      resources :tasks, only: %i[index create], controller: "project_tasks"
     end
 
-    resources :tasks, only: %i[index show create update destroy] do
+    resources :agent_runs, only: %i[index show create update destroy] do
       post "cancel", on: :member
       post "review", on: :member
     end
+
+    resources :tasks, only: %i[index show update destroy]
 
     match "*path", to: "base#not_found", via: :all, format: false
   end

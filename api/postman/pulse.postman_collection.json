@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Pulse API",
-    "description": "Pulse: run Claude Code / Gemini tasks against git projects.\n\n1. Run **Register** (or **Login**): the token is saved automatically.\n2. **Create project**: `projectId` is saved; poll **Get project** until `status` is `ready`.\n3. **Create task**: `taskId` is saved; poll **Get task** to follow it.",
+    "description": "Pulse: run Claude Code / Gemini agents against git projects, and load your tasks from Jira, Trello, OpenProject, GitHub, GitLab and Linear.\n\n1. Run **Register** (or **Login**): the token is saved automatically.\n2. **Create project**: `projectId` is saved; poll **Get project** until `status` is `ready`.\n3. **Create run**: `runId` is saved; poll **Get run** to follow it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -28,8 +28,16 @@
       "value": ""
     },
     {
-      "key": "taskId",
+      "key": "runId",
       "value": ""
+    },
+    {
+      "key": "gitHostId",
+      "value": "1"
+    },
+    {
+      "key": "taskId",
+      "value": "1"
     }
   ],
   "item": [
@@ -246,7 +254,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"provider\": \"claude_code\",\n  \"model\": \"claude-opus-5-5\",\n  \"token\": \"sk-ant-...\",\n  \"git_username\": \"x-access-token\",\n  \"git_token\": \"ghp_...\"\n}",
+              "raw": "{\n  \"provider\": \"claude_code\",\n  \"model\": \"claude-opus-5-5\",\n  \"token\": \"sk-ant-...\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -254,6 +262,204 @@
               }
             },
             "description": "All fields optional. `provider`: `claude_code` or `gemini`. Empty `model` clears it. Send `\"clear_token\": true` to remove the saved token. The token is never returned, only `has_token`."
+          }
+        },
+        {
+          "name": "List git hosts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/git_hosts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "git_hosts"
+              ]
+            },
+            "description": "The connected git hosts, one per host: `{id, source, base_url, host, account, has_token}`. Tokens are never returned."
+          }
+        },
+        {
+          "name": "Connect git host",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/git_hosts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "git_hosts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"gitlab\",\n  \"base_url\": \"https://git.company.com\",\n  \"token\": \"glpat-...\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Connects a git host; `source` is github, gitlab or gitea. `base_url` is the instance for self-hosted ones (required for gitea), empty for github.com / gitlab.com. The token is checked against the host first (400 if it doesn't work; 409 if the host is already connected) and is used, with push access, for the HTTPS repositories on that host only."
+          }
+        },
+        {
+          "name": "Update git host",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/git_hosts/{{gitHostId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "git_hosts",
+                "{{gitHostId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"glpat-...\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`base_url?`, `token?`; an empty token keeps the saved one."
+          }
+        },
+        {
+          "name": "Disconnect git host",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/git_hosts/{{gitHostId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "git_hosts",
+                "{{gitHostId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List integrations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/integrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "integrations"
+              ]
+            },
+            "description": "The trackers you connected. Tokens are never returned, only `has_token`."
+          }
+        },
+        {
+          "name": "Connect Jira",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/integrations/jira",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "integrations",
+                "jira"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base_url\": \"https://your-site.atlassian.net\",\n  \"username\": \"you@example.com\",\n  \"token\": \"ATATT...\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Connects or updates a tracker; `:source` is jira, trello, openproject, github, gitlab or linear. The credentials are checked before saving (400 if they don't work). `token` is required the first time. `base_url`: required for jira and openproject, optional for github (Enterprise) and gitlab (self-hosted). `username`: Jira account email (empty for Data Center PATs) or Trello API key."
+          }
+        },
+        {
+          "name": "List Jira projects",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/integrations/jira/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "integrations",
+                "jira",
+                "projects"
+              ]
+            },
+            "description": "The tracker's projects as `[{id, name}]`, loaded live: Jira projects, Trello boards, OpenProject projects, GitHub/GitLab repositories or Linear teams. The `id` is what `task_tracker_id` takes when updating a project."
+          }
+        },
+        {
+          "name": "Disconnect Jira",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/integrations/jira",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me",
+                "integrations",
+                "jira"
+              ]
+            }
           }
         }
       ]
@@ -290,7 +496,7 @@
                 }
               }
             },
-            "description": "Clones in the background (`status: cloning` then `ready` or `failed`). HTTPS URLs use the `git_username`/`git_token` from your settings; SSH URLs use the server's SSH keys."
+            "description": "Clones in the background (`status: cloning` then `ready` or `failed`). HTTPS URLs use the token of the git host you connected for that host (`/api/me/git_hosts`); SSH URLs use the server's SSH keys."
           },
           "event": [
             {
@@ -342,6 +548,39 @@
           }
         },
         {
+          "name": "Update project",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Website\",\n  \"task_tracker\": \"jira\",\n  \"task_tracker_id\": \"10000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Owners and admins only. Every field is optional. `task_tracker` + `task_tracker_id` link the project to a tracker project (an `id` from List Jira projects); `\"task_tracker\": null` unlinks it."
+          }
+        },
+        {
           "name": "Retry clone",
           "request": {
             "method": "POST",
@@ -377,16 +616,16 @@
                 "{{projectId}}"
               ]
             },
-            "description": "Deletes the clone and all its tasks. Refused while a task is running."
+            "description": "Deletes the clone and all its runs. Refused while a run is in progress."
           }
         }
       ]
     },
     {
-      "name": "Tasks",
+      "name": "Agent runs",
       "item": [
         {
-          "name": "Create task",
+          "name": "Create run",
           "request": {
             "method": "POST",
             "header": [
@@ -396,13 +635,13 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/tasks",
+              "raw": "{{baseUrl}}/api/agent_runs",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "tasks"
+                "agent_runs"
               ]
             },
             "body": {
@@ -414,7 +653,7 @@
                 }
               }
             },
-            "description": "Optional: `provider`, `model` (default to your settings), `parent_task_id` (adds that task's prompt and outcome as context)."
+            "description": "Optional: `provider`, `model` (default to your settings), `parent_run_id` (adds that run's prompt and outcome as context). Optional `task_id`: a Pulse task of the same project; the run is linked to it and moves its status along."
           },
           "event": [
             {
@@ -423,7 +662,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "if (pm.response.code < 300) {",
-                  "    pm.collectionVariables.set('taskId', pm.response.json().id);",
+                  "    pm.collectionVariables.set('runId', pm.response.json().id);",
                   "}"
                 ]
               }
@@ -431,7 +670,7 @@
           ]
         },
         {
-          "name": "Create follow-up task",
+          "name": "Create follow-up run",
           "request": {
             "method": "POST",
             "header": [
@@ -441,18 +680,18 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/tasks",
+              "raw": "{{baseUrl}}/api/agent_runs",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "tasks"
+                "agent_runs"
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"project_id\": {{projectId}},\n  \"parent_task_id\": {{taskId}},\n  \"prompt\": \"The endpoint returns 404, fix the route registration\"\n}",
+              "raw": "{\n  \"project_id\": {{projectId}},\n  \"parent_run_id\": {{runId}},\n  \"prompt\": \"The endpoint returns 404, fix the route registration\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -467,7 +706,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "if (pm.response.code < 300) {",
-                  "    pm.collectionVariables.set('taskId', pm.response.json().id);",
+                  "    pm.collectionVariables.set('runId', pm.response.json().id);",
                   "}"
                 ]
               }
@@ -475,18 +714,18 @@
           ]
         },
         {
-          "name": "List tasks",
+          "name": "List runs",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/tasks?project_id={{projectId}}&limit=50",
+              "raw": "{{baseUrl}}/api/agent_runs?project_id={{projectId}}&limit=50",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "tasks"
+                "agent_runs"
               ],
               "query": [
                 {
@@ -505,6 +744,173 @@
               ]
             },
             "description": "`status`: queued, running, completed, failed, cancelled."
+          }
+        },
+        {
+          "name": "Get run",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent_runs/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent_runs",
+                "{{runId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update run",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent_runs/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent_runs",
+                "{{runId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"Updated prompt\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Only while the run is queued. Fields: `prompt`, `model`."
+          }
+        },
+        {
+          "name": "Cancel run",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent_runs/{{runId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent_runs",
+                "{{runId}}",
+                "cancel"
+              ]
+            },
+            "description": "Cancels a queued run or stops a running one."
+          }
+        },
+        {
+          "name": "Delete run",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent_runs/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent_runs",
+                "{{runId}}"
+              ]
+            },
+            "description": "Refused while the run is running."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "List tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks"
+              ]
+            },
+            "description": "Open Pulse tasks of your projects (source `pulse`) and the open tasks assigned to you in your connected trackers, most recently updated first. `?source=` filters (comma-separated)."
+          }
+        },
+        {
+          "name": "List project tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks"
+              ]
+            },
+            "description": "The project's Pulse tasks, by status then most recently updated. `?status=` filters (comma-separated: todo, in_progress, in_review, done)."
+          }
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Add a contact form\",\n  \"description\": \"Fields: name, email, message.\",\n  \"assignee_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`title` is required; `description` (Markdown), `status` (default `todo`) and `assignee_id` (the owner or a member, see Project assignees) are optional."
           }
         },
         {
@@ -548,34 +954,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"prompt\": \"Updated prompt\"\n}",
+              "raw": "{\n  \"status\": \"in_review\",\n  \"assignee_id\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Only while the task is queued. Fields: `prompt`, `model`."
-          }
-        },
-        {
-          "name": "Cancel task",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/cancel",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "tasks",
-                "{{taskId}}",
-                "cancel"
-              ]
-            },
-            "description": "Cancels a queued task or stops a running one."
+            "description": "`title?`, `description?`, `status?`, `assignee_id?` (null unassigns)."
           }
         },
         {
@@ -594,7 +980,27 @@
                 "{{taskId}}"
               ]
             },
-            "description": "Refused while the task is running."
+            "description": "By its creator, the project's owner or an admin. Its runs are kept (their `task_id` is cleared)."
+          }
+        },
+        {
+          "name": "Project assignees",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/assignees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "assignees"
+              ]
+            },
+            "description": "Who the project's tasks can be assigned to: the owner and the members."
           }
         }
       ]

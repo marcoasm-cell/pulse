@@ -3,8 +3,15 @@ class User < ApplicationRecord
 
   has_one :settings, class_name: "UserSettings"
   has_many :projects
-  has_many :tasks
+  has_many :agent_runs
+  has_many :integrations
+  has_many :git_hosts
   has_many :project_memberships, class_name: "ProjectMember"
+
+  # The credentials for a repository: those of the connected git host it's on.
+  def git_auth_for(url)
+    GitHosts.auth_for(self, url)
+  end
 
   # Owners and admins rename, re-clone and delete projects.
   def manages?(project)

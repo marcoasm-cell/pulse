@@ -15,11 +15,20 @@ module Pulse
       "test" => File.expand_path("../../test/pulse.toml", __dir__)
     }.freeze
 
+    # Put before every run's prompt so the agent knows how Pulse runs it.
+    DEFAULT_AGENT_INSTRUCTIONS = <<~TEXT.freeze
+      You are running as an agent for a developer using Pulse, inside a project's git repository.
+      This run is non-interactive: you cannot ask questions, so make reasonable assumptions and state them in your final reply. The developer reads that reply and can start a follow-up run.
+      Keep changes small and focused, and follow the existing code style.
+      Do not commit, push, or switch branches: Pulse commits every file left in the project folder and pushes it when you finish. Do not leave temporary files behind, and do not change files outside the project folder.
+      End with a short summary of what you changed and anything left unfinished.
+    TEXT
+
     ProviderCommand = Data.define(:command, :args)
 
     attr_reader :path, :listen, :database_url, :encryption_key, :jwt_secret, :jwt_ttl_hours,
-      :allow_registration, :projects_dir, :dispatch_cron, :max_parallel_tasks,
-      :task_timeout_minutes, :git_author_name, :git_author_email, :providers
+      :allow_registration, :projects_dir, :dispatch_cron, :max_parallel_runs,
+      :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions
 
     def self.current
       @current ||= load(ENV["PULSE_CONFIG"] || DEFAULT_PATHS.fetch(env))
@@ -54,17 +63,20 @@ module Pulse
       # relative to the config file. Defaults to `$HOME/dev/pulse`.
       @projects_dir = Pathname(data.fetch("projects_dir") { File.join(ENV.fetch("HOME", "/var/lib/pulse"), "dev", "pulse") })
         .expand_path(path ? File.dirname(path) : Dir.pwd)
-      # Cron spec (with seconds) for the job that picks up queued tasks.
+      # Cron spec (with seconds) for the job that picks up queued runs.
       @dispatch_cron = scheduler.fetch("dispatch_cron", "*/15 * * * * *")
-      # Upper bound on tasks running at once across all projects.
-      @max_parallel_tasks = scheduler.fetch("max_parallel_tasks", 4)
-      @task_timeout_minutes = scheduler.fetch("task_timeout_minutes", 60)
+      # Upper bound on runs in progress at once across all projects.
+      # The `*_tasks` names are from before tasks were renamed to agent runs.
+      @max_parallel_runs = scheduler.fetch("max_parallel_runs") { scheduler.fetch("max_parallel_tasks", 4) }
+      @run_timeout_minutes = scheduler.fetch("run_timeout_minutes") { scheduler.fetch("task_timeout_minutes", 60) }
       @git_author_name = git.fetch("author_name", "Pulse")
       @git_author_email = git.fetch("author_email", "pulse@localhost")
       @providers = {
         "claude_code" => provider(providers["claude_code"], "claude", %w[--permission-mode acceptEdits]),
         "gemini" => provider(providers["gemini"], "gemini", %w[--yolo])
       }
+      # Empty to send the prompts as they are.
+      @agent_instructions = data.fetch("agent_instructions", DEFAULT_AGENT_INSTRUCTIONS).strip
 
       raise ArgumentError, "jwt_secret must be at least 32 characters" if jwt_secret.length < 32
     end

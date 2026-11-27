@@ -7,6 +7,7 @@ class SettingsTest < ActiveSupport::TestCase
     assert_equal "tcp://0.0.0.0:8080", s.bind_url
     assert_equal "*/15 * * * * *", s.dispatch_cron
     assert_equal %w[--permission-mode acceptEdits], s.providers["claude_code"].args
+    assert_equal Pulse::Settings::DEFAULT_AGENT_INSTRUCTIONS.strip, s.agent_instructions
   end
 
   test "the packaged config loads once the installer fills in the secrets" do
@@ -15,8 +16,19 @@ class SettingsTest < ActiveSupport::TestCase
       .sub("CHANGE_ME_JWT_SECRET", "x" * 64)
     s = Pulse::Settings.new(Tomlrb.parse(toml))
     assert_equal Pulse::Settings::DEFAULT_DATABASE_URL, s.database_url
-    assert_equal 4, s.max_parallel_tasks
+    assert_equal 4, s.max_parallel_runs
     assert_equal "gemini", s.providers["gemini"].command
+  end
+
+  test "reads the scheduler limits under their pre-rename names" do
+    s = Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32,
+      "scheduler" => { "max_parallel_tasks" => 2, "task_timeout_minutes" => 5 } })
+    assert_equal [ 2, 5 ], [ s.max_parallel_runs, s.run_timeout_minutes ]
+  end
+
+  test "an empty agent_instructions turns them off" do
+    s = Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32, "agent_instructions" => "" })
+    assert_equal "", s.agent_instructions
   end
 
   test "rejects a short jwt_secret" do

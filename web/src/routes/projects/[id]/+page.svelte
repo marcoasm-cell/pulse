@@ -1,18 +1,23 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, type Project, type ProjectMember, type Task, type User } from '#lib/api.ts';
+	import { api, type Project, type ProjectMember, type AgentRun, type PulseTask, type User } from '#lib/api.ts';
 	import { initials, message } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import StatusBadge from '#lib/StatusBadge.svelte';
-	import TaskItem from '#lib/TaskItem.svelte';
+	import NewTask from '#lib/NewTask.svelte';
+	import RunItem from '#lib/RunItem.svelte';
+	import { trackerName } from '#lib/trackers.ts';
 
 	const id = $derived(Number(page.params.id));
 
 	let project = $state<Project | null>(null);
-	let tasks = $state<Task[]>([]);
+	let runs = $state<AgentRun[]>([]);
+	let tasks = $state<PulseTask[]>([]);
+	let showDone = $state(false);
+	const openTasks = $derived(tasks.filter((t) => t.status !== 'done'));
+	const doneCount = $derived(tasks.length - openTasks.length);
 	let prompt = $state('');
-	let followUp = $state<Task | null>(null);
 	let error = $state('');
 
 	// Members see the project; only admins assign them.
@@ -28,9 +33,10 @@
 
 	async function load() {
 		try {
-			[project, tasks] = await Promise.all([
+			[project, runs, tasks] = await Promise.all([
 				api.project(id),
-				api.tasks({ project_id: id, limit: 50 })
+				api.runs({ project_id: id, limit: 50 }),
+				api.projectTasks(id)
 			]);
 		} catch (err) {
 			error = message(err);
@@ -72,22 +78,21 @@
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			await api.createTask({ project_id: id, prompt, parent_task_id: followUp?.id });
+			await api.createRun({ project_id: id, prompt });
 			prompt = '';
-			followUp = null;
 			await load();
 		} catch (err) {
 			error = message(err);
 		}
 	}
 
-	// Task and clone status change in the background; refresh while anything is pending.
+	// Run and clone status change in the background; refresh while anything is pending.
 	$effect(() => {
 		load();
 		const timer = setInterval(() => {
 			if (
 				project?.status === 'cloning' ||
-				tasks.some((t) => t.status === 'queued' || t.status === 'running')
+				runs.some((t) => t.status === 'queued' || t.status === 'running')
 			)
 				load();
 		}, 3000);
@@ -100,7 +105,11 @@
 		<a href="/projects">← Projects</a>
 		{#if project}
 			<h1>{project.name} <StatusBadge status={project.status} /></h1>
-			<p class="muted">{project.repo_url}{project.branch ? ` · ${project.branch}` : ''}</p>
+			<p class="muted">
+				{project.repo_url}{project.branch ? ` · ${project.branch}` : ''}{project.task_tracker
+					? ` · ${trackerName(project.task_tracker)}`
+					: ''}
+			</p>
 		{/if}
 	</div>
 	{#if project && manages}
@@ -112,16 +121,31 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <form class="card" onsubmit={submit}>
-	{#if followUp}
-		<p class="muted">
-			Follow-up to #{followUp.id}
-			<button type="button" onclick={() => (followUp = null)}>clear</button>
-		</p>
-	{/if}
 	<textarea rows="4" placeholder="What should the agent do?" bind:value={prompt} required
 	></textarea>
-	<button class="primary" disabled={project?.status !== 'ready'}>Queue task</button>
+	<button class="primary" disabled={project?.status !== 'ready'}>Queue run</button>
 </form>
+
+<h2>Tasks</h2>
+<div class="card tasks">
+	<NewTask projectId={id} oncreate={(t) => (tasks = [t, ...tasks])} />
+	<ul>
+		{#each showDone ? tasks : openTasks as t (t.id)}
+			<li>
+				<StatusBadge status={t.status} />
+				<a href="/tasks/{t.id}" class="task-title"><span class="muted">#{t.id}</span> {t.title}</a>
+				{#if t.assignee}<span class="avatar" title={t.assignee.name}>{initials(t.assignee.name)}</span>{/if}
+			</li>
+		{:else}
+			<li class="muted">No open tasks.</li>
+		{/each}
+	</ul>
+	{#if doneCount}
+		<button type="button" class="toggle" onclick={() => (showDone = !showDone)}>
+			{showDone ? 'Hide' : 'Show'} {doneCount} done
+		</button>
+	{/if}
+</div>
 
 <h2>Members</h2>
 <div class="card members">
@@ -152,12 +176,12 @@
 	{/if}
 </div>
 
-<h2>Tasks</h2>
+<h2>Runs</h2>
 <ul class="card">
-	{#each tasks as t (t.id)}
-		<TaskItem task={t} onchange={load} onfollowup={(task) => (followUp = task)} />
+	{#each runs as t (t.id)}
+		<RunItem run={t} onchange={load} />
 	{:else}
-		<li class="muted empty">No tasks yet.</li>
+		<li class="muted empty">No runs yet.</li>
 	{/each}
 </ul>
 
@@ -173,17 +197,47 @@
 		gap: 0.5rem;
 		margin-bottom: 1.5rem;
 	}
-	form p {
-		margin: 0;
-	}
 	form button.primary {
 		align-self: flex-end;
 	}
 	h2 {
 		margin-bottom: 0.75rem;
 	}
-	.members {
+	.members,
+	.tasks {
 		margin-bottom: 1.5rem;
+	}
+	.tasks :global(.new-task) {
+		margin-bottom: 0.75rem;
+	}
+	.tasks ul {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.tasks li {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		list-style: none;
+		padding: 0.35rem 0;
+	}
+	.task-title {
+		flex: 1;
+		min-width: 0;
+		color: var(--text);
+		text-decoration: none;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.task-title:hover {
+		color: var(--accent);
+	}
+	.toggle {
+		margin-top: 0.5rem;
+		padding: 0.15rem 0.6rem;
+		font-size: 0.8rem;
 	}
 	.members ul {
 		display: flex;

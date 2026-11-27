@@ -10,3 +10,7 @@ node_modules/
 !/api/log/.keep
 /api/tmp/*
 !/api/tmp/.keep
+
+# Docker deploy: secrets live only on the server
+/.env
+/docker/config.toml

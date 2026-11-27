@@ -1,4 +1,5 @@
 <script lang="ts">
+	// Project, run and Pulse task statuses.
 	let { status }: { status: string } = $props();
 
 	const live = $derived(status === 'running' || status === 'cloning');
@@ -6,7 +7,7 @@
 
 <span class="badge {status}">
 	{#if live}<span class="pulse-dot"></span>{/if}
-	{status}
+	{status.replace('_', ' ')}
 </span>
 
 <style>
@@ -23,12 +24,14 @@
 		color: var(--muted);
 	}
 	.ready,
-	.completed {
+	.completed,
+	.done {
 		background: var(--ok-bg);
 		color: var(--ok);
 	}
 	.running,
-	.cloning {
+	.cloning,
+	.in_progress {
 		background: var(--info-bg);
 		color: var(--info);
 	}
@@ -37,7 +40,8 @@
 		background: var(--err-bg);
 		color: var(--err);
 	}
-	.reviewed {
+	.reviewed,
+	.in_review {
 		background: var(--accent-bg);
 		color: var(--accent);
 	}

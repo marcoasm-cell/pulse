@@ -1,0 +1,38 @@
+# Production: Postgres + Pulse (API and web app on one port). nginx on the host
+# handles HTTPS and proxies everything to 127.0.0.1:3020 (see docker/nginx.conf).
+# Data lives in the named volumes below and survives every deploy.
+# Never run `docker compose down -v`: it deletes the database and the project clones.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pulse"]
+      interval: 5s
+      retries: 10
+
+  pulse:
+    build: .
+    image: pulse:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Overrides database_url in config.toml.
+      PULSE_DATABASE_URL: postgres://pulse:${DB_PASSWORD}@db:5432/pulse
+    ports:
+      - "127.0.0.1:3020:8080"   # only nginx on the host can reach it
+    volumes:
+      - ./docker/config.toml:/etc/pulse/config.toml:ro
+      - home:/var/lib/pulse     # project clones (dev/pulse) and CLI state
+    stop_grace_period: 30s      # let agent runs in progress be cancelled cleanly
+
+volumes:
+  pgdata:
+  home:

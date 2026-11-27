@@ -15,6 +15,7 @@
 	const nav = [
 		{ href: '/', label: 'Dashboard', icon: 'dashboard' },
 		{ href: '/tasks', label: 'Tasks', icon: 'tasks' },
+		{ href: '/runs', label: 'Runs', icon: 'runs' },
 		{ href: '/projects', label: 'Projects', icon: 'projects' },
 		{ href: '/users', label: 'Users', icon: 'users', admin: true }
 	] as const;
@@ -43,9 +44,9 @@
 		if (!token) return;
 		api.me().then((u) => session.setUser(u), () => {});
 		const refresh = () =>
-			api.tasks({ status: 'queued,running', limit: 500 }).then((tasks) => {
-				running = tasks.filter((t) => t.status === 'running').length;
-				queued = tasks.length - running;
+			api.runs({ status: 'queued,running', limit: 500 }).then((runs) => {
+				running = runs.filter((t) => t.status === 'running').length;
+				queued = runs.length - running;
 			}, () => {});
 		refresh();
 		const timer = setInterval(refresh, 5000);
@@ -67,7 +68,7 @@
 					<a href={item.href} class:active={active(item.href)}>
 						<Icon name={item.icon} />
 						<span class="label">{item.label}</span>
-						{#if item.href === '/tasks' && running + queued > 0}
+						{#if item.href === '/runs' && running + queued > 0}
 							<span class="count" class:live={running > 0} title="{running} running, {queued} queued">
 								{#if running > 0}<span class="pulse-dot"></span>{/if}
 								{running + queued}

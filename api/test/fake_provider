@@ -1,12 +1,32 @@
 #!/bin/sh
-# Test stand-in for a provider CLI: called as `fake_provider [--model M] -p PROMPT`.
+# Test stand-in for a provider CLI: called as
+# `fake_provider [--model M] [--resume S --fork-session] [--session-id S] -p PROMPT`.
 # The prompt says what to do: "write <file>", "fail", "sleep" or anything else (no changes).
+# Sessions are files under .git/fake-sessions (git ignores .git, so they aren't committed).
 while [ $# -gt 0 ]; do
     case "$1" in
         -p) prompt="$2"; shift 2 ;;
+        --resume) resume="$2"; shift 2 ;;
+        --session-id) session="$2"; shift 2 ;;
         *) shift ;;
     esac
 done
+sessions=.git/fake-sessions
+if [ -n "$resume" ]; then
+    if [ ! -f "$sessions/$resume" ]; then
+        echo "No conversation found with session ID: $resume"; exit 1
+    fi
+    echo "resumed $resume"
+    # The new prompt is the last line of a resumed turn.
+    prompt=$(printf '%s\n' "$prompt" | tail -n1)
+fi
+# Follow-ups with earlier runs as text: act on the new instructions.
+case "$prompt" in
+    *"## New instructions"*) prompt=$(printf '%s\n' "$prompt" | sed -n '/^## New instructions$/,$p' | tail -n +2) ;;
+esac
+if [ -n "$session" ]; then
+    mkdir -p "$sessions" && printf '%s\n' "$prompt" > "$sessions/$session"
+fi
 case "$prompt" in
     write\ *) file=$(echo "$prompt" | head -n1 | cut -d' ' -f2); echo "token=$ANTHROPIC_API_KEY" > "$file"; echo "wrote $file" ;;
     fail*) echo "partial output"; echo "boom" >&2; exit 3 ;;

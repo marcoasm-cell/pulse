@@ -15,27 +15,7 @@ class UserSettings < ApplicationRecord
     self.token_encrypted = value && Pulse.cipher.encrypt(value)
   end
 
-  # HTTPS token with read/write access to the user's repositories.
-  def git_token
-    git_token_encrypted && Pulse.cipher.decrypt(git_token_encrypted)
-  end
-
-  def git_token=(value)
-    self.git_token_encrypted = value && Pulse.cipher.encrypt(value)
-  end
-
-  def git_auth
-    Git::Auth.new(username: git_username, token: git_token)
-  end
-
   def as_json(*)
-    {
-      provider:,
-      model:,
-      has_token: token_encrypted.present?,
-      git_username:,
-      has_git_token: git_token_encrypted.present?,
-      updated_at:
-    }
+    { provider:, model:, has_token: token_encrypted.present?, updated_at: }
   end
 end

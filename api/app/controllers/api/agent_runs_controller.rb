@@ -1,0 +1,97 @@
+class Api::AgentRunsController < Api::BaseController
+  # GET ?project_id=&task_id=&status=&exclude_status=&limit=; statuses are comma-separated.
+  def index
+    runs = current_runs.order(created_at: :desc).limit((params[:limit] || 50).to_i.clamp(1, 500))
+    runs = runs.where(project_id: params[:project_id]) if params[:project_id].present?
+    runs = runs.where(task_id: params[:task_id]) if params[:task_id].present?
+    runs = runs.where(status: params[:status].to_s.split(",")) if params[:status].present?
+    runs = runs.where.not(status: params[:exclude_status].to_s.split(",")) if params[:exclude_status].present?
+    render json: runs
+  end
+
+  def show
+    render json: current_runs.find(params[:id])
+  end
+
+  # POST {project_id, prompt, parent_run_id?, task_id?, provider?, model?}
+  # With task_id, the run works on that Pulse task (of the same project) and
+  # moves it along.
+  def create
+    prompt = params.require(:prompt).to_s.strip
+    bad_request!("prompt is required") if prompt.empty?
+    project = current_projects.find_by(id: params.require(:project_id))
+    bad_request!("project not found") unless project
+    conflict!("project clone failed; re-clone it first") if project.failed?
+
+    # The parent's prompt and outcome are added as context.
+    if (parent_id = params[:parent_run_id])
+      parent = current_runs.find_by(id: parent_id) or bad_request!("parent run not found")
+      bad_request!("parent run belongs to a different project") if parent.project_id != project.id
+    end
+    if (task_id = params[:task_id].presence)
+      task = project.tasks.find_by(id: task_id) or bad_request!("task not found in this project")
+    end
+
+    # Provider and model default to the parent's, so a follow-up can resume its
+    # conversation, then to the user's settings (the model only for their
+    # preferred provider).
+    settings = UserSettings.find(current_user_id)
+    provider = params[:provider] || parent&.provider || settings.provider
+    bad_request!("provider must be one of: #{UserSettings::PROVIDERS.join(", ")}") unless UserSettings::PROVIDERS.include?(provider)
+    model = string_param(:model).presence ||
+      (parent.model if parent&.provider == provider) || (settings.model if provider == settings.provider)
+
+    run = AgentRun.create!(user_id: current_user_id, project:, parent_run: parent, task:, prompt:, provider:, model:)
+    task&.run_created!
+    render json: run, status: :created
+  end
+
+  # PATCH {prompt?, model?} while the run is queued.
+  def update
+    changes = {}
+    if params.key?(:prompt)
+      changes[:prompt] = string_param(:prompt)
+      bad_request!("prompt cannot be empty") if changes[:prompt].blank?
+    end
+    changes[:model] = string_param(:model).presence if params.key?(:model)
+
+    updated = changes.any? && current_runs.queued.where(id: params[:id]).update_all(changes) == 1
+    run = current_runs.find(params[:id])
+    conflict!("only queued runs can be edited") unless updated || (changes.empty? && run.queued?)
+    render json: run
+  end
+
+  # Cancels a queued run, or stops a running one.
+  def cancel
+    if current_runs.queued.where(id: params[:id]).update_all(status: "cancelled", finished_at: Time.current) == 1
+      return render json: current_runs.find(params[:id])
+    end
+
+    run = current_runs.find(params[:id])
+    conflict!("run is already #{run.status}") unless run.running?
+    cancel = Pulse.running[run.id] or conflict!("run is not running in this process")
+    cancel.set
+    render json: run, status: :accepted
+  end
+
+  # POST {status: "reviewed" | "rejected"} on a completed or failed run.
+  def review
+    status = params.require(:status).to_s
+    bad_request!("status must be reviewed or rejected") unless %w[reviewed rejected].include?(status)
+    if current_runs.where(id: params[:id], status: AgentRun::REVIEWABLE).update_all(status:) == 1
+      run = current_runs.find(params[:id])
+      run.task&.run_reviewed!(run)
+      return render json: run
+    end
+
+    run = current_runs.find(params[:id])
+    conflict!("run is #{run.status}, only completed or failed runs can be reviewed")
+  end
+
+  def destroy
+    return head :no_content if current_runs.where(id: params[:id]).where.not(status: "running").delete_all == 1
+
+    current_runs.find(params[:id])
+    conflict!("run is in progress; cancel it first")
+  end
+end

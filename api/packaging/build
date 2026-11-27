@@ -64,7 +64,7 @@ install -m 644 "$API/packaging/pulse.service" "$STAGE/usr/lib/systemd/system/pul
 mkdir -p "$DIST"
 common=(
     -s dir -n pulse -v "$VERSION" --iteration 1 -a native
-    --description "Runs AI coding tasks (Claude Code / Gemini) against git projects on a schedule"
+    --description "Runs AI coding agents (Claude Code / Gemini) against git projects on a schedule"
     --maintainer "Marco Marques <marcomarques@projectbox.pt>" --license Proprietary
     --config-files /etc/pulse/config.toml
     --after-install "$API/packaging/scripts/postinst"

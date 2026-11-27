@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api } from '#lib/api.ts';
+	import { api, type TrackerSource } from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
+	import TaskTrackerFields from '#lib/TaskTrackerFields.svelte';
 
 	let form = $state({ name: '', repo_url: '' });
+	// '' = not linked to a tracker project.
+	let tracker = $state<TrackerSource | ''>('');
+	let trackerId = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
@@ -12,7 +16,10 @@
 		busy = true;
 		error = '';
 		try {
-			const project = await api.createProject(form);
+			const project = await api.createProject({
+				...form,
+				...(tracker && { task_tracker: tracker, task_tracker_id: trackerId })
+			});
 			goto(`/projects/${project.id}`);
 		} catch (err) {
 			error = message(err);
@@ -37,6 +44,7 @@
 		<input bind:value={form.repo_url} required placeholder="https://github.com/org/repo.git" />
 		<span class="muted hint">https://, ssh:// or git@. Needs a dev or main branch.</span>
 	</label>
+	<TaskTrackerFields bind:tracker bind:trackerId />
 	{#if error}<p class="error">{error}</p>{/if}
 	<div class="buttons">
 		<a class="button" href="/projects">Cancel</a>

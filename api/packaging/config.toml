@@ -21,12 +21,18 @@ allow_registration = true
 # for the installed service).
 # projects_dir = "/var/lib/pulse/dev/pulse"
 
+# Put before every run's prompt: how Pulse runs the agent (non-interactive, Pulse
+# commits and pushes). Uncomment to replace the built-in text; "" sends prompts as they are.
+# agent_instructions = """
+# You are running as an agent for a developer using Pulse, ...
+# """
+
 [scheduler]
-# How often to look for queued tasks (cron with seconds: sec min hour day month weekday).
+# How often to look for queued agent runs (cron with seconds: sec min hour day month weekday).
 dispatch_cron = "*/15 * * * * *"
-# Max tasks running at once across all projects (always at most one per project).
-max_parallel_tasks = 4
-task_timeout_minutes = 60
+# Max agent runs in progress at once across all projects (always at most one per project).
+max_parallel_runs = 4
+run_timeout_minutes = 60
 
 [git]
 author_name = "Pulse"

@@ -1,6 +1,17 @@
 <script lang="ts">
-	import { api, type Provider, type Settings, type SettingsInput } from '#lib/api.ts';
+	import {
+		api,
+		type GitHost,
+		type Integration,
+		type Provider,
+		type Settings,
+		type SettingsInput
+	} from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
+	import AddGitHost from '#lib/AddGitHost.svelte';
+	import { gitHostService } from '#lib/gitHosts.ts';
+	import IntegrationCard from '#lib/IntegrationCard.svelte';
+	import { trackers } from '#lib/trackers.ts';
 
 	const providers: { id: Provider; name: string; hint: string }[] = [
 		{ id: 'claude_code', name: 'Claude Code', hint: 'Anthropic API key or Claude OAuth token' },
@@ -8,37 +19,44 @@
 	];
 
 	let settings = $state<Settings | null>(null);
-	let form = $state({ provider: 'claude_code' as Provider, model: '', token: '', git_username: '', git_token: '' });
-	let clear = $state({ token: false, git_token: false });
+	let form = $state({ provider: 'claude_code' as Provider, model: '', token: '' });
+	let clearToken = $state(false);
 	let busy = $state(false);
 	let saved = $state(false);
 	let error = $state('');
+	let integrations = $state<Integration[]>([]);
+	let hosts = $state<GitHost[]>([]);
 
 	function fill(s: Settings) {
 		settings = s;
-		form = { provider: s.provider, model: s.model ?? '', token: '', git_username: s.git_username ?? '', git_token: '' };
-		clear = { token: false, git_token: false };
+		form = { provider: s.provider, model: s.model ?? '', token: '' };
+		clearToken = false;
 	}
 
 	$effect(() => {
 		api.settings().then(fill, (err) => (error = message(err)));
+		api.integrations().then((list) => (integrations = list), (err) => (error = message(err)));
+		api.gitHosts().then((list) => (hosts = list), (err) => (error = message(err)));
 	});
+
+	function updateIntegration(source: Integration['source'], i: Integration | null) {
+		integrations = [...integrations.filter((x) => x.source !== source), ...(i ? [i] : [])];
+	}
+
+	// Replaces (or with null removes) a connection; kept sorted by host.
+	function updateHost(id: number, h: GitHost | null) {
+		hosts = [...hosts.filter((x) => x.id !== id), ...(h ? [h] : [])].sort((a, b) => a.host.localeCompare(b.host));
+	}
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
 		busy = true;
 		saved = false;
 		error = '';
-		// Tokens are only sent when replaced or cleared; empty fields keep the stored ones.
-		const body: SettingsInput = {
-			provider: form.provider,
-			model: form.model,
-			git_username: form.git_username
-		};
-		if (clear.token) body.clear_token = true;
+		// The token is only sent when replaced or cleared; empty keeps the stored one.
+		const body: SettingsInput = { provider: form.provider, model: form.model };
+		if (clearToken) body.clear_token = true;
 		else if (form.token) body.token = form.token;
-		if (clear.git_token) body.clear_git_token = true;
-		else if (form.git_token) body.git_token = form.git_token;
 		try {
 			fill(await api.updateSettings(body));
 			saved = true;
@@ -53,7 +71,7 @@
 <div class="page-head">
 	<div>
 		<h1>Settings</h1>
-		<p class="muted">Defaults for the tasks you queue, and the credentials they run with.</p>
+		<p class="muted">Defaults for the runs you queue, the credentials they run with, and where your tasks come from.</p>
 	</div>
 </div>
 
@@ -61,7 +79,7 @@
 	<form onsubmit={save} oninput={() => (saved = false)}>
 		<section class="card">
 			<h2>AI provider</h2>
-			<p class="muted">Used for new tasks unless a task picks another one.</p>
+			<p class="muted">Used for new runs unless a run picks another one.</p>
 			<div class="providers" role="radiogroup">
 				{#each providers as p (p.id)}
 					<label class="provider" class:on={form.provider === p.id}>
@@ -84,45 +102,16 @@
 				<input
 					type="password"
 					bind:value={form.token}
-					disabled={clear.token}
+					disabled={clearToken}
 					placeholder={settings.has_token ? 'Enter a new token to replace it' : 'Paste your token'}
 					autocomplete="off"
 				/>
 			</label>
 			{#if settings.has_token}
-				<label class="check"><input type="checkbox" bind:checked={clear.token} /> Remove the saved token</label>
+				<label class="check"><input type="checkbox" bind:checked={clearToken} /> Remove the saved token</label>
 			{/if}
 		</section>
 
-		<section class="card">
-			<h2>Git access</h2>
-			<p class="muted">
-				For HTTPS repositories: a personal access token with push access. SSH URLs use the server's keys.
-			</p>
-			<label>
-				Username
-				<input bind:value={form.git_username} placeholder="x-access-token" autocomplete="off" />
-				<span class="muted hint">Empty uses x-access-token, which works for GitHub.</span>
-			</label>
-			<label>
-				<span class="row">
-					Access token
-					{#if settings.has_git_token}<span class="set">● saved</span>{:else}<span class="unset">not set</span>{/if}
-				</span>
-				<input
-					type="password"
-					bind:value={form.git_token}
-					disabled={clear.git_token}
-					placeholder={settings.has_git_token ? 'Enter a new token to replace it' : 'Paste your token'}
-					autocomplete="off"
-				/>
-			</label>
-			{#if settings.has_git_token}
-				<label class="check">
-					<input type="checkbox" bind:checked={clear.git_token} /> Remove the saved token
-				</label>
-			{/if}
-		</section>
 
 		{#if error}<p class="error">{error}</p>{/if}
 		<div class="buttons">
@@ -130,13 +119,73 @@
 			<button class="primary" disabled={busy}>Save settings</button>
 		</div>
 	</form>
+
+	<section class="card connections">
+		<h2>Git hosts</h2>
+		<p class="muted">
+			Tokens for HTTPS repositories, with push access: github.com, gitlab.com and your own servers. Each
+			repository uses the token of the host it's on, so a token is never sent to another host. SSH URLs use the
+			server's keys instead.
+		</p>
+		<ul>
+			{#each hosts as h (h.id)}
+				<IntegrationCard
+					service={gitHostService(h.source)}
+					connection={h}
+					connect={(body) => api.updateGitHost(h.id, body)}
+					disconnect={() => api.disconnectGitHost(h.id)}
+					disconnectWarning="Runs on repositories at {h.host} will fail to pull and push."
+					onchange={(c) => updateHost(h.id, c)}
+				/>
+			{:else}
+				<li class="muted empty">No git hosts connected.</li>
+			{/each}
+		</ul>
+		<AddGitHost onadd={(h) => updateHost(h.id, h)} />
+	</section>
+
+	<section class="card connections">
+		<h2>Task trackers</h2>
+		<p class="muted">
+			Connect the trackers you work in to see the tasks assigned to you on the Tasks page. Credentials are
+			checked when you save them.
+		</p>
+		<ul>
+			{#each trackers as t (t.source)}
+				<IntegrationCard
+					service={t}
+					connection={integrations.find((i) => i.source === t.source)}
+					connect={(body) => api.connectIntegration(t.source, body)}
+					disconnect={() => api.disconnectIntegration(t.source)}
+					disconnectWarning="Its tasks will no longer be loaded."
+					onchange={(i) => updateIntegration(t.source, i)}
+				/>
+			{/each}
+		</ul>
+	</section>
 {:else if error}
 	<p class="error">{error}</p>
 {/if}
 
 <style>
-	form {
+	form,
+	.connections {
 		max-width: 40rem;
+	}
+	.connections {
+		gap: 0;
+	}
+	.connections > p {
+		margin: 0.4rem 0 0.25rem;
+	}
+	.connections .empty {
+		list-style: none;
+		padding: 0.85rem 0 0;
+		font-size: 0.85rem;
+	}
+	.connections ul {
+		margin: 0;
+		padding: 0;
 	}
 	section {
 		display: flex;

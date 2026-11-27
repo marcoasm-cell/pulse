@@ -33,7 +33,7 @@ class GitTest < ActiveSupport::TestCase
       sh(other, "push", "origin", "dev")
 
       File.write(File.join(work, "feature.txt"), "ours\n")
-      assert Git.commit_all(work, "feature: add feature.txt\n\nPulse task #1", **author)
+      assert Git.commit_all(work, "feature: add feature.txt\n\nPulse run #1", **author)
       pushed = Git.push(work, "dev", auth)
 
       assert_equal pushed, sh(url, "rev-parse", "dev")
@@ -46,6 +46,12 @@ class GitTest < ActiveSupport::TestCase
   test "https credentials go in the environment" do
     env = Git::Auth.new(token: "secret").env
     assert_equal "Authorization: Basic #{Base64.strict_encode64("x-access-token:secret")}", env["GIT_CONFIG_VALUE_0"]
+    assert_equal "http.extraHeader", env["GIT_CONFIG_KEY_0"]
     assert_empty Git::NO_AUTH.env
+
+    # Scoped to its host: git doesn't send it anywhere else.
+    env = Git::Auth.new(username: "oauth2", token: "secret", url: "https://gitlab.com/").env
+    assert_equal "http.https://gitlab.com/.extraHeader", env["GIT_CONFIG_KEY_0"]
+    assert_equal "Authorization: Basic #{Base64.strict_encode64("oauth2:secret")}", env["GIT_CONFIG_VALUE_0"]
   end
 end

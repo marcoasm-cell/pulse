@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { Task } from './api';
+	import type { AgentRun } from './api';
 
-	// Tasks finished per day over the last `days` days, one column per day.
-	let { tasks, days = 14 }: { tasks: Task[]; days?: number } = $props();
+	// Runs finished per day over the last `days` days, one column per day.
+	let { runs, days = 14 }: { runs: AgentRun[]; days?: number } = $props();
 
 	let hovered = $state<number | null>(null);
 
@@ -14,7 +14,7 @@
 			day.setDate(today.getDate() - (days - 1 - i));
 			return { day, count: 0 };
 		});
-		for (const t of tasks) {
+		for (const t of runs) {
 			if (!t.finished_at) continue;
 			const d = new Date(t.finished_at);
 			d.setHours(0, 0, 0, 0);
@@ -30,7 +30,7 @@
 </script>
 
 <figure>
-	<div class="plot" role="img" aria-label="{total} tasks finished in the last {days} days">
+	<div class="plot" role="img" aria-label="{total} runs finished in the last {days} days">
 		<span class="max muted">{max}</span>
 		{#each columns as c, i (c.day.getTime())}
 			<button

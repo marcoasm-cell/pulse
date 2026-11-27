@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { api, type Project, type Task, type User } from '#lib/api.ts';
+	import { api, type Project, type AgentRun, type User } from '#lib/api.ts';
 	import ActivityChart from '#lib/ActivityChart.svelte';
 	import { duration, firstLine, initials, message, timeAgo } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import StatTile from '#lib/StatTile.svelte';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 
-	let tasks = $state<Task[]>([]);
+	let runs = $state<AgentRun[]>([]);
 	let projects = $state<Project[]>([]);
 	let users = $state<User[]>([]);
 	let loaded = $state(false);
@@ -17,8 +17,8 @@
 
 	async function load() {
 		try {
-			[tasks, projects, users] = await Promise.all([
-				api.tasks({ limit: 500 }),
+			[runs, projects, users] = await Promise.all([
+				api.runs({ limit: 500 }),
 				api.projects(),
 				admin ? api.users() : []
 			]);
@@ -40,24 +40,24 @@
 	});
 
 	const projectName = $derived(new Map(projects.map((p) => [p.id, p.name])));
-	const running = $derived(tasks.filter((t) => t.status === 'running'));
+	const running = $derived(runs.filter((t) => t.status === 'running'));
 	// Oldest first: that's the order the dispatcher picks them up.
-	const queued = $derived(tasks.filter((t) => t.status === 'queued').toReversed());
-	const toReview = $derived(tasks.filter((t) => t.status === 'completed' || t.status === 'failed'));
+	const queued = $derived(runs.filter((t) => t.status === 'queued').toReversed());
+	const toReview = $derived(runs.filter((t) => t.status === 'completed' || t.status === 'failed'));
 	const recent = $derived(
-		tasks
+		runs
 			.filter((t) => t.finished_at)
 			.toSorted((a, b) => b.finished_at!.localeCompare(a.finished_at!))
 			.slice(0, 8)
 	);
 	const lastDay = $derived(
-		tasks.filter((t) => t.finished_at && now - new Date(t.finished_at).getTime() < 86400000)
+		runs.filter((t) => t.finished_at && now - new Date(t.finished_at).getTime() < 86400000)
 	);
 	const lastDayFailed = $derived(lastDay.filter((t) => t.status === 'failed' || t.status === 'rejected'));
 
 	const projectStats = $derived(
 		projects.map((p) => {
-			const own = tasks.filter((t) => t.project_id === p.id);
+			const own = runs.filter((t) => t.project_id === p.id);
 			return {
 				project: p,
 				running: own.some((t) => t.status === 'running'),
@@ -94,21 +94,21 @@
 		tone="info"
 		live={running.length > 0}
 		hint={running.length ? `in ${new Set(running.map((t) => t.project_id)).size} project(s)` : 'Nothing running'}
-		href="/tasks"
+		href="/runs"
 	/>
 	<StatTile
 		label="Pending"
 		value={queued.length}
 		tone="muted"
 		hint={queued.length ? `oldest ${timeAgo(queued[0].created_at, now)}` : 'Queue is empty'}
-		href="/tasks"
+		href="/runs"
 	/>
 	<StatTile
 		label="Awaiting review"
 		value={toReview.length}
 		tone="accent"
 		hint="Completed or failed"
-		href="/tasks"
+		href="/runs"
 	/>
 	<StatTile
 		label="Finished · 24h"
@@ -122,7 +122,7 @@
 	<section class="card panel">
 		<header>
 			<h2>Now running & pending</h2>
-			<a href="/tasks">All tasks →</a>
+			<a href="/runs">All runs →</a>
 		</header>
 		<ul class="list">
 			{#each [...running, ...queued].slice(0, 8) as t (t.id)}
@@ -162,17 +162,17 @@
 					<StatusBadge status={t.status} />
 				</li>
 			{:else}
-				<li class="empty muted">{loaded ? 'No finished tasks yet.' : 'Loading…'}</li>
+				<li class="empty muted">{loaded ? 'No finished runs yet.' : 'Loading…'}</li>
 			{/each}
 		</ul>
 	</section>
 
 	<section class="card panel wide">
 		<header>
-			<h2>Tasks finished per day</h2>
+			<h2>Runs finished per day</h2>
 			<span class="muted small">Last 14 days</span>
 		</header>
-		<ActivityChart {tasks} />
+		<ActivityChart {runs} />
 	</section>
 
 	<section class="card panel" class:wide={!admin}>

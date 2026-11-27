@@ -1,43 +1,56 @@
+# A work item in a project, tracked in Pulse itself. Agent runs started from it
+# move it along (see #run_created!, #run_finished!, #run_reviewed!); people can
+# also set its status by hand.
 class Task < ApplicationRecord
-  enum :status, %w[queued running completed failed cancelled reviewed rejected].index_by(&:itself)
+  STATUSES = %w[todo in_progress in_review done].freeze
+  enum :status, STATUSES.index_by(&:itself)
 
-  # Statuses a finished task can be reviewed from.
-  REVIEWABLE = %w[completed failed].freeze
-
-  belongs_to :user
   belongs_to :project
-  # Earlier task whose prompt and outcome are added as context to this one.
-  belongs_to :parent_task, class_name: "Task", optional: true
+  belongs_to :assignee, class_name: "User", optional: true
+  belongs_to :creator, class_name: "User", optional: true
+  has_many :agent_runs
 
-  # Atomically moves up to `limit` queued tasks to `running`: the oldest queued
-  # task of each ready project that has nothing running. The partial unique index
-  # `tasks_one_running_per_project` guarantees one running task per project.
-  # Bypasses the query cache, which would replay an earlier claim.
-  def self.claim_next(limit)
-    uncached { find_by_sql([ <<~SQL, limit ]) }
-      UPDATE tasks SET status = 'running', started_at = now()
-      WHERE id IN (
-          SELECT DISTINCT ON (t.project_id) t.id
-          FROM tasks t
-          JOIN projects p ON p.id = t.project_id AND p.status = 'ready'
-          WHERE t.status = 'queued'
-            AND NOT EXISTS (SELECT 1 FROM tasks r WHERE r.project_id = t.project_id AND r.status = 'running')
-          ORDER BY t.project_id, t.created_at
-          LIMIT ?
-      )
-      RETURNING *
-    SQL
+  normalizes :title, with: ->(t) { t.strip }
+  normalizes :description, with: ->(d) { d.to_s.strip }
+
+  validates :title, presence: true, length: { maximum: 300 }
+  validate :assignee_sees_project, if: -> { assignee && project }
+
+  # Board order: by status, then most recently updated first.
+  scope :board_order, -> { in_order_of(:status, STATUSES).order(updated_at: :desc) }
+
+  # The automatic moves only advance a task that is where the run left it, so a
+  # status someone set by hand is kept.
+
+  # A run was queued for it: work has started.
+  def run_created!
+    update!(status: "in_progress") if todo?
   end
 
-  # Marks tasks left `running` by a previous process (crash/restart) as failed.
-  def self.fail_orphaned
-    running.update_all(
-      status: "failed", error: "interrupted: pulse restarted while the task was running",
-      process_id: nil, finished_at: Time.current
-    )
+  # Its run finished: completed runs are ready for review.
+  def run_finished!(run)
+    update!(status: "in_review") if run.completed? && in_progress?
   end
 
-  def finish!(status, result: nil, error: nil, commit_sha: nil)
-    update!(status:, result:, error:, commit_sha:, process_id: nil, finished_at: Time.current)
+  # Its run was reviewed (done) or rejected (back to do).
+  def run_reviewed!(run)
+    if run.reviewed? && !done?
+      update!(status: "done")
+    elsif run.rejected? && in_review?
+      update!(status: "todo")
+    end
   end
+
+  def as_json(*)
+    {
+      id:, project_id:, title:, description:, status:, assignee_id:, creator_id:,
+      assignee: assignee&.slice(:id, :name, :email),
+      created_at:, updated_at:
+    }
+  end
+
+  private
+    def assignee_sees_project
+      errors.add(:assignee, "can't see this project") unless Project.visible_to(assignee).exists?(id: project_id)
+    end
 end

@@ -1,12 +1,19 @@
 class Project < ApplicationRecord
-  # Tasks run on `dev`; repos without one fall back to `main`.
-  BRANCH_PREFERENCE = %w[dev main].freeze
+  # Agents always run on `dev`. Repos without one get it created from `main`
+  # (and pushed) when cloned.
+  WORK_BRANCH = "dev".freeze
+  BASE_BRANCH = "main".freeze
 
   enum :status, %w[cloning ready failed].index_by(&:itself)
 
   belongs_to :user
+  has_many :agent_runs
   has_many :tasks
   has_many :members, class_name: "ProjectMember"
+
+  # The tracker project the tasks come from: both set, or neither.
+  validates :task_tracker, inclusion: { in: Trackers::SOURCES }, allow_nil: true
+  validate :task_tracker_link
 
   # Admins see every project; everyone else the ones they own or are assigned to.
   def self.visible_to(user)
@@ -30,4 +37,13 @@ class Project < ApplicationRecord
   def dir
     Pulse.settings.projects_dir.join(repo_name)
   end
+
+  private
+    def task_tracker_link
+      if task_tracker && task_tracker_id.blank?
+        errors.add(:base, "task_tracker_id is required with task_tracker")
+      elsif !task_tracker && task_tracker_id
+        errors.add(:base, "task_tracker_id needs a task_tracker")
+      end
+    end
 end

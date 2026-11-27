@@ -33,75 +33,75 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "claude_code", response.parsed_body["provider"]
     assert_equal false, response.parsed_body["has_token"]
 
-    put "/api/me/settings", params: { provider: "gemini", model: "gemini-pro", token: " g-key ", git_token: "ghp" }, headers: auth(token), as: :json
+    put "/api/me/settings", params: { provider: "gemini", model: "gemini-pro", token: " g-key " }, headers: auth(token), as: :json
     assert_response :ok
     body = response.parsed_body
-    assert_equal [ "gemini", "gemini-pro", true, true ], body.values_at("provider", "model", "has_token", "has_git_token")
+    assert_equal [ "gemini", "gemini-pro", true ], body.values_at("provider", "model", "has_token")
     assert_not body.key?("token")
     assert_equal "g-key", User.last.settings.token
 
     put "/api/me/settings", params: { clear_token: true, model: "" }, headers: auth(token), as: :json
-    assert_equal [ nil, false, true ], response.parsed_body.values_at("model", "has_token", "has_git_token")
+    assert_equal [ nil, false ], response.parsed_body.values_at("model", "has_token")
 
     put "/api/me/settings", params: { provider: "nope" }, headers: auth(token), as: :json
     assert_response :bad_request
   end
 
-  test "tasks" do
+  test "runs" do
     token = register["token"]
     user = User.last
     user.settings.update!(provider: "gemini", model: "gemini-pro")
     project = Project.create!(user:, name: "Repo", repo_url: "git@host:org/repo.git", repo_name: "repo", status: "ready")
 
-    post "/api/tasks", params: { project_id: project.id, prompt: "  " }, headers: auth(token), as: :json
+    post "/api/agent_runs", params: { project_id: project.id, prompt: "  " }, headers: auth(token), as: :json
     assert_response :bad_request
-    post "/api/tasks", params: { project_id: project.id + 1, prompt: "x" }, headers: auth(token), as: :json
+    post "/api/agent_runs", params: { project_id: project.id + 1, prompt: "x" }, headers: auth(token), as: :json
     assert_equal({ "error" => "project not found" }, response.parsed_body)
 
-    post "/api/tasks", params: { project_id: project.id, prompt: " Add login " }, headers: auth(token), as: :json
+    post "/api/agent_runs", params: { project_id: project.id, prompt: " Add login " }, headers: auth(token), as: :json
     assert_response :created
-    task = response.parsed_body
-    assert_equal [ "queued", "Add login", "gemini", "gemini-pro" ], task.values_at("status", "prompt", "provider", "model")
+    run = response.parsed_body
+    assert_equal [ "queued", "Add login", "gemini", "gemini-pro" ], run.values_at("status", "prompt", "provider", "model")
 
-    post "/api/tasks", params: { project_id: project.id, prompt: "follow up", parent_task_id: task["id"], provider: "claude_code" }, headers: auth(token), as: :json
+    post "/api/agent_runs", params: { project_id: project.id, prompt: "follow up", parent_run_id: run["id"], provider: "claude_code" }, headers: auth(token), as: :json
     assert_response :created
-    assert_equal [ task["id"], "claude_code", nil ], response.parsed_body.values_at("parent_task_id", "provider", "model")
+    assert_equal [ run["id"], "claude_code", nil ], response.parsed_body.values_at("parent_run_id", "provider", "model")
 
-    get "/api/tasks", params: { project_id: project.id, status: "queued", limit: 1 }, headers: auth(token)
+    get "/api/agent_runs", params: { project_id: project.id, status: "queued", limit: 1 }, headers: auth(token)
     assert_equal 1, response.parsed_body.size
 
-    patch "/api/tasks/#{task["id"]}", params: { prompt: "Add logout" }, headers: auth(token), as: :json
+    patch "/api/agent_runs/#{run["id"]}", params: { prompt: "Add logout" }, headers: auth(token), as: :json
     assert_equal "Add logout", response.parsed_body["prompt"]
 
-    post "/api/tasks/#{task["id"]}/cancel", headers: auth(token)
+    post "/api/agent_runs/#{run["id"]}/cancel", headers: auth(token)
     assert_response :ok
     assert_equal "cancelled", response.parsed_body["status"]
-    post "/api/tasks/#{task["id"]}/cancel", headers: auth(token)
-    assert_equal({ "error" => "task is already cancelled" }, response.parsed_body)
-    patch "/api/tasks/#{task["id"]}", params: { prompt: "x" }, headers: auth(token), as: :json
+    post "/api/agent_runs/#{run["id"]}/cancel", headers: auth(token)
+    assert_equal({ "error" => "run is already cancelled" }, response.parsed_body)
+    patch "/api/agent_runs/#{run["id"]}", params: { prompt: "x" }, headers: auth(token), as: :json
     assert_response :conflict
 
-    post "/api/tasks/#{task["id"]}/review", params: { status: "reviewed" }, headers: auth(token), as: :json
+    post "/api/agent_runs/#{run["id"]}/review", params: { status: "reviewed" }, headers: auth(token), as: :json
     assert_response :conflict
-    Task.find(task["id"]).update!(status: "completed")
-    post "/api/tasks/#{task["id"]}/review", params: { status: "nope" }, headers: auth(token), as: :json
+    AgentRun.find(run["id"]).update!(status: "completed")
+    post "/api/agent_runs/#{run["id"]}/review", params: { status: "nope" }, headers: auth(token), as: :json
     assert_response :bad_request
-    post "/api/tasks/#{task["id"]}/review", params: { status: "rejected" }, headers: auth(token), as: :json
+    post "/api/agent_runs/#{run["id"]}/review", params: { status: "rejected" }, headers: auth(token), as: :json
     assert_equal "rejected", response.parsed_body["status"]
-    get "/api/tasks", params: { exclude_status: "reviewed,rejected" }, headers: auth(token)
+    get "/api/agent_runs", params: { exclude_status: "reviewed,rejected" }, headers: auth(token)
     assert_equal [ "queued" ], response.parsed_body.pluck("status")
 
-    Task.find(task["id"]).update!(status: "running")
-    delete "/api/tasks/#{task["id"]}", headers: auth(token)
+    AgentRun.find(run["id"]).update!(status: "running")
+    delete "/api/agent_runs/#{run["id"]}", headers: auth(token)
     assert_response :conflict
     delete "/api/projects/#{project.id}", headers: auth(token)
     assert_response :conflict
-    Task.find(task["id"]).update!(status: "failed")
-    delete "/api/tasks/#{task["id"]}", headers: auth(token)
+    AgentRun.find(run["id"]).update!(status: "failed")
+    delete "/api/agent_runs/#{run["id"]}", headers: auth(token)
     assert_response :no_content
     delete "/api/projects/#{project.id}", headers: auth(token)
     assert_response :no_content
-    assert_equal 0, Task.count
+    assert_equal 0, AgentRun.count
   end
 
   test "projects can be renamed" do
@@ -111,6 +111,26 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
     patch "/api/projects/#{project.id}", params: { name: " Website " }, headers: auth(token), as: :json
     assert_equal "Website", response.parsed_body["name"]
+  end
+
+  test "projects link to a task tracker project" do
+    token = register["token"]
+    project = Project.create!(user: User.last, name: "Repo", repo_url: "git@host:org/repo.git", repo_name: "repo")
+
+    patch "/api/projects/#{project.id}", params: { task_tracker: "asana", task_tracker_id: "1" }, headers: auth(token), as: :json
+    assert_equal({ "error" => "Task tracker is not included in the list" }, response.parsed_body)
+    patch "/api/projects/#{project.id}", params: { task_tracker: "jira", task_tracker_id: " " }, headers: auth(token), as: :json
+    assert_equal({ "error" => "task_tracker_id is required with task_tracker" }, response.parsed_body)
+
+    patch "/api/projects/#{project.id}", params: { task_tracker: "jira", task_tracker_id: "10000" }, headers: auth(token), as: :json
+    assert_response :ok
+    assert_equal [ "Repo", "jira", "10000" ], response.parsed_body.values_at("name", "task_tracker", "task_tracker_id")
+
+    # Renaming keeps the link; a null tracker removes it.
+    patch "/api/projects/#{project.id}", params: { name: "Website" }, headers: auth(token), as: :json
+    assert_equal [ "Website", "jira", "10000" ], response.parsed_body.values_at("name", "task_tracker", "task_tracker_id")
+    patch "/api/projects/#{project.id}", params: { task_tracker: nil, task_tracker_id: "10000" }, headers: auth(token), as: :json
+    assert_equal [ nil, nil ], response.parsed_body.values_at("task_tracker", "task_tracker_id")
   end
 
   test "admins manage users" do
@@ -144,15 +164,15 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
-  test "users only see their own projects and tasks" do
+  test "users only see their own projects and runs" do
     other = User.register!(email: "bo@example.com", name: "Bo", password: "password123")
     project = Project.create!(user: other, name: "Repo", repo_url: "git@host:org/repo.git", repo_name: "repo")
-    task = Task.create!(user: other, project:, prompt: "x", provider: "claude_code")
+    run = AgentRun.create!(user: other, project:, prompt: "x", provider: "claude_code")
     token = register["token"]
 
     get "/api/projects/#{project.id}", headers: auth(token)
     assert_response :not_found
-    get "/api/tasks/#{task.id}", headers: auth(token)
+    get "/api/agent_runs/#{run.id}", headers: auth(token)
     assert_response :not_found
     get "/api/projects", headers: auth(token)
     assert_equal [], response.parsed_body
@@ -162,13 +182,13 @@ class ApiTest < ActionDispatch::IntegrationTest
     admin = register["token"]
     owner = User.register!(email: "bo@example.com", name: "Bo", password: "password123")
     project = Project.create!(user: owner, name: "Repo", repo_url: "git@host:org/repo.git", repo_name: "repo", status: "ready")
-    task = Task.create!(user: owner, project:, prompt: "x", provider: "claude_code")
+    run = AgentRun.create!(user: owner, project:, prompt: "x", provider: "claude_code")
     member = register(email: "cy@example.com")["token"]
     cy = User.last
 
     get "/api/projects", headers: auth(admin)
     assert_equal [ project.id ], response.parsed_body.pluck("id")
-    get "/api/tasks/#{task.id}", headers: auth(admin)
+    get "/api/agent_runs/#{run.id}", headers: auth(admin)
     assert_response :ok
     get "/api/projects/#{project.id}", headers: auth(member)
     assert_response :not_found
@@ -184,9 +204,9 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal [ project.id ], response.parsed_body.pluck("id")
     get "/api/projects/#{project.id}/members", headers: auth(member)
     assert_equal [ cy.id ], response.parsed_body.pluck("user_id")
-    get "/api/tasks", headers: auth(member)
-    assert_equal [ task.id ], response.parsed_body.pluck("id")
-    post "/api/tasks", params: { project_id: project.id, prompt: "y" }, headers: auth(member), as: :json
+    get "/api/agent_runs", headers: auth(member)
+    assert_equal [ run.id ], response.parsed_body.pluck("id")
+    post "/api/agent_runs", params: { project_id: project.id, prompt: "y" }, headers: auth(member), as: :json
     assert_response :created
     patch "/api/projects/#{project.id}", params: { name: "Mine" }, headers: auth(member), as: :json
     assert_response :forbidden
@@ -209,17 +229,41 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "folder 'repo' is already used by another project", response.parsed_body["error"]
   end
 
-  test "dispatcher claims one task per ready project" do
+  test "projects can be linked to a task tracker project when created" do
+    token = register["token"]
+    # The link is checked before the repository is.
+    post "/api/projects", params: { name: "x", repo_url: "https://example.com/org/site.git", task_tracker: "asana", task_tracker_id: "1" },
+      headers: auth(token), as: :json
+    assert_equal({ "error" => "Task tracker is not included in the list" }, response.parsed_body)
+
+    cloner = ProjectCloner.singleton_class
+    cloner.alias_method :original_remote_branches, :remote_branches
+    cloner.alias_method :original_start, :start
+    cloner.define_method(:remote_branches) { |*| %w[main] }
+    cloner.define_method(:start) { |*| }
+    post "/api/projects", params: { name: "Site", repo_url: "https://example.com/org/site.git", task_tracker: "trello", task_tracker_id: "b1" },
+      headers: auth(token), as: :json
+    assert_response :accepted
+    assert_equal [ "trello", "b1" ], response.parsed_body.values_at("task_tracker", "task_tracker_id")
+  ensure
+    if cloner&.method_defined?(:original_start)
+      cloner.alias_method :remote_branches, :original_remote_branches
+      cloner.alias_method :start, :original_start
+      cloner.remove_method :original_remote_branches, :original_start
+    end
+  end
+
+  test "dispatcher claims one run per ready project" do
     user = User.register!(email: "bo@example.com", name: "Bo", password: "password123")
     ready = Project.create!(user:, name: "A", repo_url: "git@host:a.git", repo_name: "a", status: "ready")
     cloning = Project.create!(user:, name: "B", repo_url: "git@host:b.git", repo_name: "b")
-    first = Task.create!(user:, project: ready, prompt: "1", provider: "claude_code")
-    Task.create!(user:, project: ready, prompt: "2", provider: "claude_code")
-    Task.create!(user:, project: cloning, prompt: "3", provider: "claude_code")
+    first = AgentRun.create!(user:, project: ready, prompt: "1", provider: "claude_code")
+    AgentRun.create!(user:, project: ready, prompt: "2", provider: "claude_code")
+    AgentRun.create!(user:, project: cloning, prompt: "3", provider: "claude_code")
 
-    assert_equal [ first.id ], Task.claim_next(10).map(&:id)
-    assert_empty Task.claim_next(10)
-    assert_equal 1, Task.fail_orphaned
+    assert_equal [ first.id ], AgentRun.claim_next(10).map(&:id)
+    assert_empty AgentRun.claim_next(10)
+    assert_equal 1, AgentRun.fail_orphaned
   end
 
   test "health and unknown api paths" do

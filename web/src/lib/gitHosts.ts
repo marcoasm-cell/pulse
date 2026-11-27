@@ -1,0 +1,53 @@
+// The kinds of git host users connect for HTTPS repositories, and what each
+// one asks for. Any number of hosts can be connected, one connection per host.
+import type { GitHostSource } from './api';
+import type { Service } from './trackers';
+
+export interface GitHostService extends Service {
+	source: GitHostSource;
+}
+
+export const gitHosts: GitHostService[] = [
+	{
+		source: 'github',
+		name: 'GitHub',
+		baseUrl: {
+			label: 'Instance URL',
+			placeholder: 'https://github.com',
+			required: false,
+			hint: 'Empty for github.com; your server for GitHub Enterprise.'
+		},
+		token: {
+			label: 'Personal access token',
+			hint: 'Fine-grained with Contents: read and write on your repositories, or classic with repo.'
+		}
+	},
+	{
+		source: 'gitlab',
+		name: 'GitLab',
+		baseUrl: {
+			label: 'Instance URL',
+			placeholder: 'https://gitlab.com',
+			required: false,
+			hint: 'Empty for gitlab.com; your server for self-hosted GitLab, e.g. https://git.company.com.'
+		},
+		token: { label: 'Personal access token', hint: 'With the read_user and write_repository scopes.' }
+	},
+	{
+		source: 'gitea',
+		name: 'Gitea / Forgejo',
+		baseUrl: {
+			label: 'Instance URL',
+			placeholder: 'https://git.company.com',
+			required: true,
+			hint: 'Your Gitea or Forgejo server, or https://codeberg.org.'
+		},
+		token: {
+			label: 'Access token',
+			hint: 'Settings → Applications → Generate token, with read:user and write:repository.'
+		}
+	}
+];
+
+export const gitHostService = (source: GitHostSource) =>
+	gitHosts.find((g) => g.source === source) ?? gitHosts[0];

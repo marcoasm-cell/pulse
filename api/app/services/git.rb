@@ -4,17 +4,18 @@ require "open3"
 module Git
   class Error < StandardError; end
 
-  # HTTPS credentials for a repository. SSH URLs ignore this and use the
-  # service user's SSH keys.
-  Auth = Data.define(:username, :token) do
-    def initialize(username: nil, token: nil) = super
+  # HTTPS credentials for a repository (see GitHosts.auth_for). SSH URLs ignore
+  # this and use the service user's SSH keys. With `url` (`https://host/`), git
+  # only sends them to that host, not to redirects or submodules elsewhere.
+  Auth = Data.define(:username, :token, :url) do
+    def initialize(username: nil, token: nil, url: nil) = super
 
     # Passed through the environment so the token never appears in argv or .git/config.
     def env
       return {} unless token
 
       basic = Base64.strict_encode64("#{username || "x-access-token"}:#{token}")
-      { "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "http.extraHeader",
+      { "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => url ? "http.#{url}.extraHeader" : "http.extraHeader",
         "GIT_CONFIG_VALUE_0" => "Authorization: Basic #{basic}" }
     end
   end
@@ -31,8 +32,39 @@ module Git
     run(cwd, auth, "clone", "--branch", branch, url, dest.to_s, what: "clone")
   end
 
+  # Creates `branch` at HEAD and pushes it as a new branch on origin. Fails if
+  # origin already has a different `branch`.
+  def create_branch(dir, branch, auth)
+    run(dir, NO_AUTH, "checkout", "-b", branch, what: "checkout -b")
+    run(dir, auth, "push", "--set-upstream", "origin", "#{branch}:refs/heads/#{branch}", what: "push #{branch}")
+  end
+
+  # Points origin at `url` when it points somewhere else (the project's URL
+  # changed after it was cloned). Returns whether it changed.
+  def set_origin(dir, url)
+    return false if run(dir, NO_AUTH, "remote", "get-url", "origin", what: "remote get-url") == url
+
+    run(dir, NO_AUTH, "remote", "set-url", "origin", url, what: "remote set-url")
+    true
+  end
+
+  # Creates `branch` on origin from `origin/<from>` when origin doesn't have it.
+  # Returns whether it was created; someone else creating it meanwhile is fine.
+  def ensure_remote_branch(dir, branch, from, auth)
+    return false if remote_branch_exists?(dir, "origin", branch, auth)
+
+    run(dir, auth, "fetch", "origin", "+refs/heads/#{from}:refs/remotes/origin/#{from}", what: "fetch #{from}")
+    begin
+      run(dir, auth, "push", "origin", "refs/remotes/origin/#{from}:refs/heads/#{branch}", what: "push #{branch}")
+    rescue Error
+      raise unless remote_branch_exists?(dir, "origin", branch, auth)
+      return false
+    end
+    true
+  end
+
   # Resets the working copy to the latest `origin/<branch>`, discarding any
-  # leftovers from a previous task.
+  # leftovers from a previous run.
   def sync(dir, branch, auth)
     run(dir, auth, "fetch", "origin", branch, what: "fetch")
     run(dir, auth, "checkout", "-B", branch, "origin/#{branch}", what: "checkout")

@@ -25,7 +25,7 @@ module Pulse
     @cipher ||= Cipher.new(settings.encryption_key)
   end
 
-  # Cancellation events for the tasks running in this process, by task id.
+  # Cancellation events for the agent runs in progress in this process, by run id.
   def self.running
     @running ||= Concurrent::Map.new
   end

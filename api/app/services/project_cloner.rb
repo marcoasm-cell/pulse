@@ -1,13 +1,17 @@
-# Clones a project's repository in the background and marks the project
-# `ready` (or `failed`) when done.
+# Clones a project's repository in the background on `dev` and marks the
+# project `ready` (or `failed`) when done. A repository without `dev` is cloned
+# on `main`, and `dev` is created from it and pushed.
 class ProjectCloner
-  # The preferred branches the repository has, in order of preference. Fails
-  # when the repository can't be reached with these credentials.
+  WORK = Project::WORK_BRANCH
+  BASE = Project::BASE_BRANCH
+
+  # Which of `dev` / `main` the repository has. Fails when it can't be reached
+  # with these credentials or has neither.
   def self.remote_branches(url, auth)
     root = Pulse.settings.projects_dir
     FileUtils.mkdir_p(root)
-    found = Project::BRANCH_PREFERENCE.select { |branch| Git.remote_branch_exists?(root, url, branch, auth) }
-    raise Git::Error, "repository has neither a 'dev' nor a 'main' branch" if found.empty?
+    found = [ WORK, BASE ].select { |branch| Git.remote_branch_exists?(root, url, branch, auth) }
+    raise Git::Error, "repository has neither a '#{WORK}' nor a '#{BASE}' branch" if found.empty?
 
     found
   end
@@ -25,32 +29,41 @@ class ProjectCloner
   end
 
   def run
-    branch = clone
-    @project.update!(status: "ready", branch:, error: nil)
+    clone
+    @project.update!(status: "ready", branch: WORK, error: nil)
   rescue => e
     Rails.logger.warn("clone failed: project_id=#{@project.id} error=#{e.message}")
     @project.update!(status: "failed", error: e.message)
   end
 
   private
-    # Clones `dev`, falling back to `main` when there's no `dev` or it can't be cloned.
     def clone
-      auth = @project.user.settings.git_auth
+      auth = @project.user.git_auth_for(@project.repo_url)
+      url = @project.repo_url
       dest = @project.dir
-      last_error = nil
-
-      self.class.remote_branches(@project.repo_url, auth).each do |branch|
-        FileUtils.rm_rf(dest)
-        begin
-          Git.clone(Pulse.settings.projects_dir, @project.repo_url, branch, dest, auth)
-          Rails.logger.info("project cloned: project_id=#{@project.id} branch=#{branch}")
-          return branch
-        rescue Git::Error => e
-          Rails.logger.warn("clone branch failed: project_id=#{@project.id} branch=#{branch} error=#{e.message}")
-          last_error = e
-        end
-      end
+      root = Pulse.settings.projects_dir
       FileUtils.rm_rf(dest)
-      raise last_error
+
+      if self.class.remote_branches(url, auth).include?(WORK)
+        Git.clone(root, url, WORK, dest, auth)
+      else
+        Git.clone(root, url, BASE, dest, auth)
+        create_work_branch(url, dest, auth)
+      end
+      Rails.logger.info("project cloned: project_id=#{@project.id} branch=#{WORK}")
+    rescue
+      FileUtils.rm_rf(dest)
+      raise
+    end
+
+    # Creates `dev` from `main` and pushes it. If someone created `dev` on the
+    # remote meanwhile, uses theirs.
+    def create_work_branch(url, dest, auth)
+      Git.create_branch(dest, WORK, auth)
+      Rails.logger.info("created #{WORK} from #{BASE}: project_id=#{@project.id}")
+    rescue Git::Error
+      raise unless Git.remote_branch_exists?(dest, url, WORK, auth)
+
+      Git.sync(dest, WORK, auth)
     end
 end

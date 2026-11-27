@@ -1,5 +1,6 @@
-# Puma serves the API and the web app, and runs the task dispatcher. Keep a
-# single process (no workers): running tasks are tracked in memory.
+# Puma serves the API and the web app. The agent run dispatcher is not started
+# here for now (call Dispatcher.start / Dispatcher.dispatch by hand). Keep a
+# single process (no workers): runs in progress are tracked in memory.
 require_relative "../lib/pulse/settings"
 
 threads_count = ENV.fetch("RAILS_MAX_THREADS", 5)
@@ -12,6 +13,3 @@ bind Pulse::Settings.current.bind_url
 plugin :tmp_restart if ENV.fetch("RAILS_ENV", "development") == "development"
 
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
-
-after_booted { Dispatcher.start }
-after_stopped { Dispatcher.stop }

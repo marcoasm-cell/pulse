@@ -1,5 +1,5 @@
 [Unit]
-Description=Pulse API and task runner
+Description=Pulse API and agent runner
 After=network-online.target postgresql.service
 Wants=postgresql.service
 Wants=network-online.target
@@ -14,7 +14,7 @@ Environment=BOOTSNAP_CACHE_DIR=/var/cache/pulse
 ExecStart=/usr/bin/pulse --config /etc/pulse/config.toml
 Restart=on-failure
 RestartSec=5
-# Let running tasks be cancelled cleanly on stop.
+# Let agent runs in progress be cancelled cleanly on stop.
 KillMode=mixed
 TimeoutStopSec=30
 

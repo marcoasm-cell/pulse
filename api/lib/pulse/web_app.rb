@@ -1,5 +1,8 @@
 require "action_dispatch/middleware/static"
 
+# Rack doesn't know the PWA manifest's type; browsers want it to install the app.
+Rack::Mime::MIME_TYPES[".webmanifest"] ||= "application/manifest+json"
+
 module Pulse
   # Serves the web app (`web/build`) on the API's port: a static file if one
   # matches, otherwise `index.html` so the client-side router can handle the

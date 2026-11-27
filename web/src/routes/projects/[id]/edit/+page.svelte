@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, type Project } from '#lib/api.ts';
+	import { api, type Project, type TrackerSource } from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
 	import StatusBadge from '#lib/StatusBadge.svelte';
+	import TaskTrackerFields from '#lib/TaskTrackerFields.svelte';
 
 	const id = $derived(Number(page.params.id));
 
 	let project = $state<Project | null>(null);
 	let name = $state('');
+	// '' = not linked to a tracker project.
+	let tracker = $state<TrackerSource | ''>('');
+	let trackerId = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
@@ -17,6 +21,8 @@
 			(p) => {
 				project = p;
 				name = p.name;
+				tracker = p.task_tracker ?? '';
+				trackerId = p.task_tracker_id ?? '';
 			},
 			(err) => (error = message(err))
 		);
@@ -27,7 +33,11 @@
 		busy = true;
 		error = '';
 		try {
-			await api.updateProject(id, { name });
+			await api.updateProject(id, {
+				name,
+				task_tracker: tracker || null,
+				task_tracker_id: tracker ? trackerId : null
+			});
 			goto('/projects');
 		} catch (err) {
 			error = message(err);
@@ -37,7 +47,7 @@
 	}
 
 	async function remove() {
-		if (!confirm(`Delete "${project?.name}"? This removes its clone and all its tasks.`)) return;
+		if (!confirm(`Delete "${project?.name}"? This removes its clone and all its runs.`)) return;
 		try {
 			await api.deleteProject(id);
 			goto('/projects');
@@ -57,6 +67,7 @@
 {#if project}
 	<form class="card" onsubmit={save}>
 		<label>Name <input bind:value={name} required /></label>
+		<TaskTrackerFields bind:tracker bind:trackerId saved={project} />
 		<dl>
 			<dt>Repository</dt>
 			<dd>{project.repo_url}</dd>

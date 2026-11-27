@@ -10,9 +10,62 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_31_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "agent_runs", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "project_id", null: false
+    t.bigint "parent_run_id"
+    t.text "status", default: "queued", null: false
+    t.text "prompt", null: false
+    t.text "result"
+    t.text "error"
+    t.integer "process_id"
+    t.text "provider", null: false
+    t.text "model"
+    t.text "commit_sha"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "started_at"
+    t.timestamptz "finished_at"
+    t.bigint "task_id"
+    t.text "session_id"
+    t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
+    t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
+    t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
+    t.index ["user_id", "created_at"], name: "agent_runs_user_idx", order: { created_at: :desc }
+    t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "agent_runs_provider_check"
+    t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
+  end
+
+  create_table "git_hosts", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.text "source", null: false
+    t.text "base_url"
+    t.binary "token_encrypted", null: false
+    t.text "account"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.text "host", null: false
+
+    t.check_constraint "source = ANY (ARRAY['github'::text, 'gitlab'::text, 'gitea'::text])", name: "git_hosts_source_check"
+    t.unique_constraint ["user_id", "host"], name: "git_hosts_user_id_host_key"
+  end
+
+  create_table "integrations", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.text "source", null: false
+    t.text "base_url"
+    t.text "username"
+    t.binary "token_encrypted", null: false
+    t.text "account"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+
+    t.check_constraint "source = ANY (ARRAY['jira'::text, 'trello'::text, 'openproject'::text, 'github'::text, 'gitlab'::text, 'linear'::text])", name: "integrations_source_check"
+    t.unique_constraint ["user_id", "source"], name: "integrations_user_id_source_key"
+  end
 
   create_table "project_members", primary_key: ["project_id", "user_id"], force: :cascade do |t|
     t.bigint "project_id", null: false
@@ -34,39 +87,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_31_000004) do
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
     t.text "repo_name", null: false
+    t.text "task_tracker"
+    t.text "task_tracker_id"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true
     t.index ["user_id"], name: "projects_user_idx"
+    t.check_constraint "(task_tracker IS NULL) = (task_tracker_id IS NULL)", name: "projects_task_tracker_link_check"
     t.check_constraint "status = ANY (ARRAY['cloning'::text, 'ready'::text, 'failed'::text])", name: "projects_status_check"
+    t.check_constraint "task_tracker = ANY (ARRAY['jira'::text, 'trello'::text, 'openproject'::text, 'github'::text, 'gitlab'::text, 'linear'::text])", name: "projects_task_tracker_check"
   end
 
   create_table "tasks", force: :cascade do |t|
-    t.bigint "user_id", null: false
     t.bigint "project_id", null: false
-    t.bigint "parent_task_id"
-    t.text "status", default: "queued", null: false
-    t.text "prompt", null: false
-    t.text "result"
-    t.text "error"
-    t.integer "process_id"
-    t.text "provider", null: false
-    t.text "model"
-    t.text "commit_sha"
+    t.text "title", null: false
+    t.text "description", default: "", null: false
+    t.text "status", default: "todo", null: false
+    t.bigint "assignee_id"
+    t.bigint "creator_id"
     t.timestamptz "created_at", default: -> { "now()" }, null: false
-    t.timestamptz "started_at"
-    t.timestamptz "finished_at"
-    t.index ["project_id", "created_at"], name: "tasks_queue_idx", where: "(status = 'queued'::text)"
-    t.index ["project_id"], name: "tasks_one_running_per_project", unique: true, where: "(status = 'running'::text)"
-    t.index ["user_id", "created_at"], name: "tasks_user_idx", order: { created_at: :desc }
-    t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "tasks_provider_check"
-    t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "tasks_status_check"
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.index ["assignee_id"], name: "tasks_assignee_idx", where: "(status <> 'done'::text)"
+    t.index ["project_id", "status"], name: "tasks_project_idx"
+    t.check_constraint "length(btrim(title)) > 0", name: "tasks_title_check"
+    t.check_constraint "status = ANY (ARRAY['todo'::text, 'in_progress'::text, 'in_review'::text, 'done'::text])", name: "tasks_status_check"
   end
 
   create_table "user_settings", primary_key: "user_id", id: :bigint, default: nil, force: :cascade do |t|
     t.text "provider", default: "claude_code", null: false
     t.text "model"
     t.binary "token_encrypted"
-    t.text "git_username"
-    t.binary "git_token_encrypted"
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "user_settings_provider_check"
   end
@@ -82,11 +130,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_31_000004) do
     t.unique_constraint ["email"], name: "users_email_key"
   end
 
+  add_foreign_key "agent_runs", "agent_runs", column: "parent_run_id", name: "agent_runs_parent_run_id_fkey", on_delete: :nullify
+  add_foreign_key "agent_runs", "projects", name: "agent_runs_project_id_fkey", on_delete: :cascade
+  add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify
+  add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
+  add_foreign_key "git_hosts", "users", name: "git_hosts_user_id_fkey", on_delete: :cascade
+  add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "projects", "users", name: "projects_user_id_fkey", on_delete: :cascade
   add_foreign_key "tasks", "projects", name: "tasks_project_id_fkey", on_delete: :cascade
-  add_foreign_key "tasks", "tasks", column: "parent_task_id", name: "tasks_parent_task_id_fkey", on_delete: :nullify
-  add_foreign_key "tasks", "users", name: "tasks_user_id_fkey", on_delete: :cascade
+  add_foreign_key "tasks", "users", column: "assignee_id", name: "tasks_assignee_id_fkey", on_delete: :nullify
+  add_foreign_key "tasks", "users", column: "creator_id", name: "tasks_creator_id_fkey", on_delete: :nullify
   add_foreign_key "user_settings", "users", name: "user_settings_user_id_fkey", on_delete: :cascade
 end

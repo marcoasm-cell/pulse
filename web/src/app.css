@@ -220,7 +220,7 @@ tbody tr:last-child td {
 	font-weight: 700;
 }
 
-/* A dot that emits a ring, for live things (running tasks, polling). */
+/* A dot that emits a ring, for live things (agent runs in progress, polling). */
 .pulse-dot {
 	position: relative;
 	display: inline-block;

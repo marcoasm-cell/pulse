@@ -35,9 +35,9 @@ class Api::BaseController < ApplicationController
       Project.visible_to(current_user)
     end
 
-    # Tasks of the projects the current user can see.
-    def current_tasks
-      Task.where(project_id: current_projects.select(:id))
+    # Runs of the projects the current user can see.
+    def current_runs
+      AgentRun.where(project_id: current_projects.select(:id))
     end
 
     def auth_response(user)
