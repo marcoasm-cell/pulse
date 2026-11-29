@@ -39,6 +39,7 @@ class ApplicationController < ActionController::API
     def conflict!(message) = raise(HttpError.new(:conflict, message))
     def unauthorized! = raise(HttpError.new(:unauthorized, "unauthorized"))
     def forbidden!(message) = raise(HttpError.new(:forbidden, message))
+    def not_found!(message) = raise(HttpError.new(:not_found, message))
 
     def boolean(value)
       ActiveModel::Type::Boolean.new.cast(value) || false

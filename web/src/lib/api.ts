@@ -65,13 +65,27 @@ export interface Project {
   // The tracker project its tasks come from (see TrackerProject); both or neither.
   task_tracker: TrackerSource | null;
   task_tracker_id: string | null;
+  // The owner's git host whose token is used for the repository; null for
+  // none (SSH URLs, public repositories).
+  git_host_id: number | null;
+  // What anyone on the project can run (tests, lint...), in the sandbox.
+  commands: ProjectCommand[];
   created_at: string;
   updated_at: string;
 }
 
-// A null task_tracker unlinks the project from its tracker project.
+// A null task_tracker unlinks the project from its tracker project. git_host_id
+// must be one of the owner's, on the repository's host; null for none.
+export interface ProjectCommand {
+  name: string;
+  command: string;
+}
+
 export interface ProjectInput {
   name?: string;
+  // Replaces the project's commands.
+  commands?: ProjectCommand[];
+  git_host_id?: number | null;
   task_tracker?: TrackerSource | null;
   task_tracker_id?: string | null;
 }
@@ -83,11 +97,16 @@ export interface AgentRun {
   project_id: number;
   parent_run_id: number | null;
   status: RunStatus;
+  // An agent run sends the prompt to a provider; a command run runs one of the
+  // project's commands (command_name), its command line in prompt.
+  kind: "agent" | "command" | "terminal";
+  command_name: string | null;
   prompt: string;
   result: string | null;
   error: string | null;
   process_id: number | null;
-  provider: Provider;
+  // null for command runs.
+  provider: Provider | null;
   model: string | null;
   commit_sha: string | null;
   // The provider conversation; a follow-up run resumes it (Claude Code only).
@@ -97,6 +116,59 @@ export interface AgentRun {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+}
+
+// What a run changed: its commit, read from the project's repository.
+export interface RunDiff {
+  commit_sha: string;
+  // The commit on the repository's website, when known.
+  url: string | null;
+  additions: number;
+  deletions: number;
+  files: RunDiffFile[];
+}
+
+export interface RunDiffFile {
+  path: string;
+  // Where a renamed file was.
+  old_path: string | null;
+  status: "added" | "deleted" | "renamed" | "modified";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  // Its patch was left out for being too big.
+  too_large: boolean;
+  // The file's unified diff; null when binary or too_large.
+  patch: string | null;
+}
+
+// A project's repository, read from git at a commit (see api.projectTree).
+export type RepoEntryType = "dir" | "file" | "symlink" | "submodule";
+
+export interface RepoEntry {
+  name: string;
+  path: string;
+  type: RepoEntryType;
+  // Bytes, for files only.
+  size: number | null;
+}
+
+export interface RepoTree {
+  // The commit it was read at.
+  sha: string;
+  path: string;
+  entries: RepoEntry[];
+}
+
+export interface RepoFile {
+  sha: string;
+  path: string;
+  type: "file" | "symlink";
+  size: number;
+  binary: boolean;
+  too_large: boolean;
+  // The text; null when binary or too_large. A symlink's is where it points.
+  content: string | null;
 }
 
 export type TaskStatus = "todo" | "in_progress" | "in_review" | "done";
@@ -154,10 +226,12 @@ export interface IntegrationInput {
 
 export type GitHostSource = "github" | "gitlab" | "gitea";
 
-// HTTPS credentials for a git host, used for the repositories on `host`
-// (one connection per host); the token is never returned.
+// HTTPS credentials for a git host, used by the projects linked to it (their
+// repositories are on `host`); the token is never returned.
 export interface GitHost {
   id: number;
+  // What it's shown as, e.g. "Work GitLab"; unique per user.
+  name: string;
   source: GitHostSource;
   base_url: string | null;
   host: string;
@@ -169,6 +243,7 @@ export interface GitHost {
 // An empty base_url clears it (github.com / gitlab.com); an empty token keeps
 // the saved one.
 export interface GitHostInput {
+  name?: string;
   base_url?: string;
   token?: string;
 }
@@ -276,6 +351,8 @@ export const api = {
   createProject: (p: {
     name: string;
     repo_url: string;
+    // Omitted: the only one connected for the repository's host, if any.
+    git_host_id?: number | null;
     task_tracker?: TrackerSource;
     task_tracker_id?: string;
   }) =>
@@ -283,6 +360,16 @@ export const api = {
   updateProject: (id: number, p: ProjectInput) =>
     request<Project>("PATCH", `/projects/${id}`, p),
   deleteProject: (id: number) => request<void>("DELETE", `/projects/${id}`),
+  // `ref` is a commit SHA; without it, the work branch as last fetched.
+  projectTree: (id: number, path = "", ref?: string) =>
+    request<RepoTree>("GET", `/projects/${id}/tree?${new URLSearchParams({ path, ...(ref && { ref }) })}`),
+  projectFile: (id: number, path: string, ref?: string) =>
+    request<RepoFile>("GET", `/projects/${id}/file?${new URLSearchParams({ path, ...(ref && { ref }) })}`),
+  // Opens a web terminal: connect to /api/terminal/<ticket> within 30 seconds.
+  openTerminal: (projectId: number) =>
+    request<{ run: AgentRun; ticket: string }>("POST", `/projects/${projectId}/terminal`),
+  runCommand: (projectId: number, name: string) =>
+    request<AgentRun>("POST", `/projects/${projectId}/commands/${encodeURIComponent(name)}/run`),
   retryClone: (id: number) => request<Project>("POST", `/projects/${id}/clone`),
   members: (projectId: number) =>
     request<ProjectMember[]>("GET", `/projects/${projectId}/members`),
@@ -337,6 +424,7 @@ export const api = {
     parent_run_id?: number;
     task_id?: number;
   }) => request<AgentRun>("POST", "/agent_runs", r),
+  runDiff: (id: number) => request<RunDiff>("GET", `/agent_runs/${id}/diff`),
   cancelRun: (id: number) =>
     request<AgentRun>("POST", `/agent_runs/${id}/cancel`),
   reviewRun: (id: number, status: "reviewed" | "rejected") =>

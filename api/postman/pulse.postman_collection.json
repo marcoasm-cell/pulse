@@ -280,7 +280,7 @@
                 "git_hosts"
               ]
             },
-            "description": "The connected git hosts, one per host: `{id, source, base_url, host, account, has_token}`. Tokens are never returned."
+            "description": "The connected git hosts, several for the same host too, by name: `{id, name, source, base_url, host, account, has_token}`. Tokens are never returned."
           }
         },
         {
@@ -313,7 +313,7 @@
                 }
               }
             },
-            "description": "Connects a git host; `source` is github, gitlab or gitea. `base_url` is the instance for self-hosted ones (required for gitea), empty for github.com / gitlab.com. The token is checked against the host first (400 if it doesn't work; 409 if the host is already connected) and is used, with push access, for the HTTPS repositories on that host only."
+            "description": "Connects a git host; `source` is github, gitlab or gitea. `name` is what it's shown as (unique per user; the token's account without one). `base_url` is the instance for self-hosted ones (required for gitea), empty for github.com / gitlab.com. The token is checked against the host first (400 if it doesn't work) and is used, with push access, by the projects linked to it (`git_host_id`), whose repositories must be on that host."
           }
         },
         {
@@ -347,7 +347,7 @@
                 }
               }
             },
-            "description": "`base_url?`, `token?`; an empty token keeps the saved one."
+            "description": "`name?`, `base_url?`, `token?`; an empty token keeps the saved one. `base_url` can't move it to another host while projects use it."
           }
         },
         {
@@ -496,7 +496,7 @@
                 }
               }
             },
-            "description": "Clones in the background (`status: cloning` then `ready` or `failed`). HTTPS URLs use the token of the git host you connected for that host (`/api/me/git_hosts`); SSH URLs use the server's SSH keys."
+            "description": "Clones in the background (`status: cloning` then `ready` or `failed`). HTTPS URLs use the token of the git host in `git_host_id` (one of yours from `/api/me/git_hosts`, on the repository's host); without it, the only one connected for that host (400 if there are several), and `null` for none. SSH URLs use the server's SSH keys."
           },
           "event": [
             {
@@ -577,7 +577,89 @@
                 }
               }
             },
-            "description": "Owners and admins only. Every field is optional. `task_tracker` + `task_tracker_id` link the project to a tracker project (an `id` from List Jira projects); `\"task_tracker\": null` unlinks it."
+            "description": "Owners and admins only. Every field is optional. `commands` replaces the project's commands (`[{name, command}]`, at most 20). `git_host_id` switches the git host it uses (one of the owner's, on the repository's host; checked against the repository; `null` for none). `task_tracker` + `task_tracker_id` link the project to a tracker project (an `id` from List Jira projects); `\"task_tracker\": null` unlinks it."
+          }
+        },
+        {
+          "name": "List files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tree?path=&ref=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tree"
+              ],
+              "query": [
+                {
+                  "key": "path",
+                  "value": ""
+                },
+                {
+                  "key": "ref",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "A directory of the repository, read from git: `path` (empty for the root) at `ref` (a commit SHA, e.g. a run's; empty for `dev` as last fetched). `{sha, path, entries: [{name, path, type, size}]}`, directories first; `type` is dir, file, symlink or submodule."
+          }
+        },
+        {
+          "name": "Read file",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/file?path=&ref=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "file"
+              ],
+              "query": [
+                {
+                  "key": "path",
+                  "value": ""
+                },
+                {
+                  "key": "ref",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "A file of the repository, read from git, at `ref` like List files. `{sha, path, type, size, binary, too_large, content}`: no `content` for binary files or files over 1 MB; a symlink's is where it points."
+          }
+        },
+        {
+          "name": "Run project command",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/commands/test/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "commands",
+                "test",
+                "run"
+              ]
+            },
+            "description": "Queues one of the project's commands (set with Update project: `commands: [{name, command}]`, owners and admins only). 201 with a run of `kind: \"command\"`: it runs on the latest dev in the sandbox, without any token, keeps nothing it changed (ignored files stay), and its output and errors are in `result`."
           }
         },
         {
@@ -795,6 +877,26 @@
               }
             },
             "description": "Only while the run is queued. Fields: `prompt`, `model`."
+          }
+        },
+        {
+          "name": "Run diff",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent_runs/{{runId}}/diff",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent_runs",
+                "{{runId}}",
+                "diff"
+              ]
+            },
+            "description": "What the run changed, from its commit in the project's repository: `{commit_sha, url, additions, deletions, files: [{path, old_path, status, additions, deletions, binary, too_large, patch}]}`. `url` is the commit on GitHub/GitLab/Gitea when known; `patch` is null for binary files and big diffs. 404 when the run made no commit."
           }
         },
         {

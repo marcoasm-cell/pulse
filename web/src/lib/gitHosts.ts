@@ -1,5 +1,6 @@
 // The kinds of git host users connect for HTTPS repositories, and what each
-// one asks for. Any number of hosts can be connected, one connection per host.
+// one asks for. Any number can be connected, several for the same host too;
+// each project picks the one it uses.
 import type { GitHostSource } from './api';
 import type { Service } from './trackers';
 
@@ -51,3 +52,14 @@ export const gitHosts: GitHostService[] = [
 
 export const gitHostService = (source: GitHostSource) =>
 	gitHosts.find((g) => g.source === source) ?? gitHosts[0];
+
+// `host[:port]` of an https:// repository URL, as GitHost.host has it; null for
+// SSH and anything else.
+export function repoHost(url: string): string | null {
+	try {
+		const u = new URL(url.trim());
+		return u.protocol === 'https:' && u.hostname ? u.host.toLowerCase() : null;
+	} catch {
+		return null;
+	}
+}

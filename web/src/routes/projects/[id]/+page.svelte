@@ -75,6 +75,21 @@
 		loadMembers();
 	});
 
+	let commandBusy = $state('');
+
+	async function runCommand(name: string) {
+		commandBusy = name;
+		error = '';
+		try {
+			await api.runCommand(id, name);
+			await load();
+		} catch (err) {
+			error = message(err);
+		} finally {
+			commandBusy = '';
+		}
+	}
+
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		try {
@@ -112,9 +127,15 @@
 			</p>
 		{/if}
 	</div>
-	{#if project && manages}
-		<a class="button" href="/projects/{id}/edit"><Icon name="edit" size={16} /> Edit</a>
-	{/if}
+	<div class="head-actions">
+		{#if project?.status === 'ready'}
+			<a class="button" href="/projects/{id}/files"><Icon name="file" size={16} /> Files</a>
+			<a class="button" href="/projects/{id}/terminal"><Icon name="terminal" size={16} /> Terminal</a>
+		{/if}
+		{#if project && manages}
+			<a class="button" href="/projects/{id}/edit"><Icon name="edit" size={16} /> Edit</a>
+		{/if}
+	</div>
 </div>
 
 {#if project?.error}<pre class="error">{project.error}</pre>{/if}
@@ -125,6 +146,24 @@
 	></textarea>
 	<button class="primary" disabled={project?.status !== 'ready'}>Queue run</button>
 </form>
+
+{#if project?.commands.length}
+	<div class="commands" aria-label="Commands">
+		<span class="muted">Run</span>
+		{#each project.commands as c (c.name)}
+			<button
+				type="button"
+				title={c.command}
+				disabled={project.status !== 'ready' || commandBusy !== ''}
+				onclick={() => runCommand(c.name)}><code>{c.name}</code></button
+			>
+		{/each}
+	</div>
+{:else if project && manages}
+	<p class="muted commands-hint">
+		Add commands (tests, lint, build…) in <a href="/projects/{id}/edit">Edit</a> to run them from here.
+	</p>
+{/if}
 
 <h2>Tasks</h2>
 <div class="card tasks">
@@ -186,6 +225,25 @@
 </ul>
 
 <style>
+	.commands {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.75rem;
+		font-size: 0.85rem;
+	}
+	.commands button {
+		padding: 0.25rem 0.7rem;
+	}
+	.commands-hint {
+		margin: 0.75rem 0 0;
+		font-size: 0.85rem;
+	}
+	.head-actions {
+		display: flex;
+		gap: 0.5rem;
+	}
 	h1 {
 		display: flex;
 		align-items: center;

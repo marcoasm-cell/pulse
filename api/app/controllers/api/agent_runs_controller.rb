@@ -13,6 +13,23 @@ class Api::AgentRunsController < Api::BaseController
     render json: current_runs.find(params[:id])
   end
 
+  # GET: what the run changed, from its commit in the project's repository:
+  # {commit_sha, url, additions, deletions, files: [{path, old_path, status,
+  # additions, deletions, binary, too_large, patch}]}. 404 without a commit.
+  def diff
+    run = current_runs.find(params[:id])
+    not_found!("run made no commit") unless run.commit_sha
+    project = run.project
+    conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
+
+    begin
+      diff = CommitDiff.for(project, run.commit_sha)
+    rescue Git::Error => e
+      conflict!("cannot read the run's commit: #{e.message}")
+    end
+    render json: { commit_sha: run.commit_sha, url: GitHosts.commit_url(project, run.commit_sha), **diff.as_json }
+  end
+
   # POST {project_id, prompt, parent_run_id?, task_id?, provider?, model?}
   # With task_id, the run works on that Pulse task (of the same project) and
   # moves it along.
@@ -27,6 +44,7 @@ class Api::AgentRunsController < Api::BaseController
     if (parent_id = params[:parent_run_id])
       parent = current_runs.find_by(id: parent_id) or bad_request!("parent run not found")
       bad_request!("parent run belongs to a different project") if parent.project_id != project.id
+      bad_request!("parent run is a #{parent.kind} run") unless parent.agent?
     end
     if (task_id = params[:task_id].presence)
       task = project.tasks.find_by(id: task_id) or bad_request!("task not found in this project")
@@ -46,7 +64,7 @@ class Api::AgentRunsController < Api::BaseController
     render json: run, status: :created
   end
 
-  # PATCH {prompt?, model?} while the run is queued.
+  # PATCH {prompt?, model?} while the agent run is queued.
   def update
     changes = {}
     if params.key?(:prompt)
@@ -55,8 +73,9 @@ class Api::AgentRunsController < Api::BaseController
     end
     changes[:model] = string_param(:model).presence if params.key?(:model)
 
-    updated = changes.any? && current_runs.queued.where(id: params[:id]).update_all(changes) == 1
+    updated = changes.any? && current_runs.agent.queued.where(id: params[:id]).update_all(changes) == 1
     run = current_runs.find(params[:id])
+    conflict!("#{run.kind} runs can't be edited") unless run.agent?
     conflict!("only queued runs can be edited") unless updated || (changes.empty? && run.queued?)
     render json: run
   end
@@ -74,17 +93,18 @@ class Api::AgentRunsController < Api::BaseController
     render json: run, status: :accepted
   end
 
-  # POST {status: "reviewed" | "rejected"} on a completed or failed run.
+  # POST {status: "reviewed" | "rejected"} on a completed or failed agent run.
   def review
     status = params.require(:status).to_s
     bad_request!("status must be reviewed or rejected") unless %w[reviewed rejected].include?(status)
-    if current_runs.where(id: params[:id], status: AgentRun::REVIEWABLE).update_all(status:) == 1
+    if current_runs.agent.where(id: params[:id], status: AgentRun::REVIEWABLE).update_all(status:) == 1
       run = current_runs.find(params[:id])
       run.task&.run_reviewed!(run)
       return render json: run
     end
 
     run = current_runs.find(params[:id])
+    conflict!("#{run.kind} runs aren't reviewed") unless run.agent?
     conflict!("run is #{run.status}, only completed or failed runs can be reviewed")
   end
 

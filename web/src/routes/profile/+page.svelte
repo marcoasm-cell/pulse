@@ -89,11 +89,11 @@
 			</label>
 			<label>
 				New password
-				<input type="password" bind:value={pw.next} required minlength="8" autocomplete="new-password" />
+				<input type="password" bind:value={pw.next} required minlength="6" autocomplete="new-password" />
 			</label>
 			<label>
 				Confirm new password
-				<input type="password" bind:value={pw.confirm} required minlength="8" autocomplete="new-password" />
+				<input type="password" bind:value={pw.confirm} required minlength="6" autocomplete="new-password" />
 			</label>
 			{#if pwError}<p class="error">{pwError}</p>{/if}
 			<div class="buttons">

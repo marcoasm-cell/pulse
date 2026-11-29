@@ -7,8 +7,10 @@ class Api::ProjectsController < Api::BaseController
     render json: current_projects.find(params[:id])
   end
 
-  # POST {name, repo_url, task_tracker?, task_tracker_id?}: checks the repository
-  # is reachable, then clones it in the background.
+  # POST {name, repo_url, git_host_id?, task_tracker?, task_tracker_id?}: checks
+  # the repository is reachable, then clones it in the background. git_host_id
+  # is the connection whose token it uses; without it, the one connected for the
+  # repository's host (when there's exactly one), and null for none.
   def create
     name = params.require(:name).to_s.strip
     url = params.require(:repo_url).to_s.strip
@@ -20,17 +22,10 @@ class Api::ProjectsController < Api::BaseController
     taken = "folder '#{repo_name}' is already used by another project"
     conflict!(taken) if Project.repo_name_taken?(repo_name)
     project = Project.new(user_id: current_user_id, name:, repo_url: url, repo_name:, **task_tracker_params)
+    project.git_host = params.key?(:git_host_id) ? git_host_param(current_user) : default_git_host(url)
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
 
-    # Check access (and that there's a dev or main branch) before saving.
-    auth = current_user.git_auth_for(url)
-    begin
-      ProjectCloner.remote_branches(url, auth)
-    rescue Git::Error => e
-      host = GitHosts.origin(url)&.delete_prefix("https://")
-      hint = "; connect #{host} in Settings → Git hosts" if host && auth == Git::NO_AUTH
-      bad_request!("cannot access repository: #{e.message}#{hint}")
-    end
+    check_access!(project)
 
     begin
       project.save!
@@ -41,16 +36,26 @@ class Api::ProjectsController < Api::BaseController
     render json: project, status: :accepted
   end
 
-  # PATCH {name?, task_tracker?, task_tracker_id?}: renames the project and/or
-  # links it to a tracker project; a null or empty task_tracker unlinks it.
+  # PATCH {name?, git_host_id?, commands?, task_tracker?, task_tracker_id?}:
+  # commands ([{name, command}]) replaces the project's commands. Renames the
+  # project, switches the git host it uses (one of the owner's, checked against
+  # the repository; null for none) and/or links it to a tracker project; a null
+  # or empty task_tracker unlinks it.
   def update
     project = managed_project
     if params.key?(:name)
       project.name = params[:name].to_s.strip
       bad_request!("name is required") if project.name.empty?
     end
+    project.git_host = git_host_param(project.user) if params.key?(:git_host_id)
+    if params.key?(:commands)
+      list = params[:commands]
+      bad_request!("commands must be a list of {name, command}") unless list.nil? || list.is_a?(Array)
+      project.commands = list
+    end
     project.assign_attributes(task_tracker_params) if params.key?(:task_tracker)
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
+    check_access!(project) if project.git_host_id_changed?
 
     project.save!
     render json: project
@@ -73,17 +78,43 @@ class Api::ProjectsController < Api::BaseController
     render json: project, status: :accepted
   end
 
-  # Removes the project, its runs and its clone.
+  # Removes the project, its runs, its clone and its sandbox home.
   def destroy
     project = managed_project
     conflict!("project has a run in progress; cancel it first") if project.agent_runs.running.exists?
 
     project.delete
     FileUtils.rm_rf(project.dir)
+    FileUtils.rm_rf(Sandbox.home_for(project))
     head :no_content
   end
 
   private
+    # The git host named by git_host_id, one of `owner`'s; nil for null.
+    def git_host_param(owner)
+      id = params[:git_host_id].presence or return
+      owner.git_hosts.find_by(id:) or bad_request!("git host #{id} not found")
+    end
+
+    # The user's only connection for the repository's host, if any.
+    def default_git_host(url)
+      hosts = GitHosts.for_url(current_user, url).to_a
+      if hosts.many?
+        bad_request!("#{hosts.first.host} has #{hosts.size} git hosts connected; choose one with git_host_id")
+      end
+      hosts.first
+    end
+
+    # Checks the project's credentials reach the repository (and that it has a
+    # dev or main branch).
+    def check_access!(project)
+      ProjectCloner.remote_branches(project.repo_url, project.git_auth)
+    rescue Git::Error => e
+      host = GitHosts.origin(project.repo_url)&.delete_prefix("https://")
+      hint = "; connect #{host} in Settings → Git hosts" if host && !project.git_host
+      bad_request!("cannot access repository: #{e.message}#{hint}")
+    end
+
     # A blank task_tracker leaves the project unlinked.
     def task_tracker_params
       task_tracker = params[:task_tracker].to_s.strip.presence

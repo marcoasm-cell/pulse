@@ -32,7 +32,7 @@
 			type="password"
 			bind:value={form.password}
 			required={!editing}
-			minlength="8"
+			minlength="6"
 			placeholder={editing ? 'Leave empty to keep the current one' : 'At least 8 characters'}
 			autocomplete="new-password"
 		/>

@@ -74,11 +74,11 @@ common=(
 for format in $FORMATS; do
     case $format in
         deb) fpm "${common[@]}" -t deb -p "$DIST/pulse_${VERSION}-1_amd64.deb" \
-                -d git -d postgresql -d util-linux \
+                -d git -d postgresql -d util-linux -d bubblewrap \
                 -d libyaml-0-2 -d "libffi8 | libffi7" -d libssl3 -d zlib1g -d libcrypt1 \
                 usr etc ;;
         rpm) fpm "${common[@]}" -t rpm -p "$DIST/pulse-${VERSION}-1.x86_64.rpm" \
-                -d git -d postgresql-server -d util-linux \
+                -d git -d postgresql-server -d util-linux -d bubblewrap \
                 -d libyaml -d libffi -d openssl-libs -d zlib -d libxcrypt \
                 usr etc ;;
     esac

@@ -5,6 +5,11 @@ class Dispatcher
     def start
       orphaned = AgentRun.fail_orphaned
       Rails.logger.warn("marked #{orphaned} runs interrupted by a restart as failed") if orphaned > 0
+      begin
+        Sandbox.check!
+      rescue Sandbox::Error => e
+        Rails.logger.error("#{e.message}: runs will fail until it works (or [sandbox] enabled = false)")
+      end
 
       spec = Pulse.settings.dispatch_cron
       @scheduler = Rufus::Scheduler.new

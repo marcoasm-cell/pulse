@@ -44,14 +44,33 @@ class GitTest < ActiveSupport::TestCase
   end
 
   test "https credentials go in the environment" do
-    env = Git::Auth.new(token: "secret").env
-    assert_equal "Authorization: Basic #{Base64.strict_encode64("x-access-token:secret")}", env["GIT_CONFIG_VALUE_0"]
-    assert_equal "http.extraHeader", env["GIT_CONFIG_KEY_0"]
-    assert_empty Git::NO_AUTH.env
+    config = ->(auth) { (0...auth.env["GIT_CONFIG_COUNT"].to_i).to_h { |i| auth.env.values_at("GIT_CONFIG_KEY_#{i}", "GIT_CONFIG_VALUE_#{i}") } }
+
+    off = { "credential.helper" => "", "core.hooksPath" => "/dev/null", "core.fsmonitor" => "false" }
+    assert_equal(off.merge(
+      "http.extraHeader" => "Authorization: Basic #{Base64.strict_encode64("x-access-token:secret")}"),
+      config.(Git::Auth.new(token: "secret")))
+    assert_equal(off, config.(Git::NO_AUTH))
 
     # Scoped to its host: git doesn't send it anywhere else.
-    env = Git::Auth.new(username: "oauth2", token: "secret", url: "https://gitlab.com/").env
-    assert_equal "http.https://gitlab.com/.extraHeader", env["GIT_CONFIG_KEY_0"]
-    assert_equal "Authorization: Basic #{Base64.strict_encode64("oauth2:secret")}", env["GIT_CONFIG_VALUE_0"]
+    assert_equal(off.merge(
+      "http.https://gitlab.com/.extraHeader" => "Authorization: Basic #{Base64.strict_encode64("oauth2:secret")}"),
+      config.(Git::Auth.new(username: "oauth2", token: "secret", url: "https://gitlab.com/")))
+  end
+
+  test "credentials the service user stored are never used" do
+    Dir.mktmpdir do |dir|
+      store = File.join(dir, "credentials")
+      File.write(store, "https://someone:stored-token@github.com\n")
+      File.write(File.join(dir, "gitconfig"), "[credential]\n\thelper = store --file=#{store}\n")
+      fill = ->(env) do
+        Open3.capture3({ "GIT_CONFIG_GLOBAL" => File.join(dir, "gitconfig"), "GIT_TERMINAL_PROMPT" => "0" }.merge(env),
+          "git", "credential", "fill", stdin_data: "protocol=https\nhost=github.com\n\n", chdir: dir).first
+      end
+
+      assert_includes fill.({}), "password=stored-token", "the helper is set up"
+      assert_not_includes fill.(Git::NO_AUTH.env), "stored-token"
+      assert_not_includes fill.(Git::Auth.new(token: "project-token", url: "https://github.com/").env), "stored-token"
+    end
   end
 end

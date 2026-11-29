@@ -18,7 +18,8 @@ export default defineConfig({
 	server: {
 		// The API runs on :3003 in development.
 		proxy: {
-			'/api': 'http://localhost:3003',
+			// ws: the web terminal's WebSocket (/api/terminal/<ticket>).
+			'/api': { target: 'http://localhost:3003', ws: true },
 			'/healthz': 'http://localhost:3003'
 		}
 	}

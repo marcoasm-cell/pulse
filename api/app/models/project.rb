@@ -4,9 +4,17 @@ class Project < ApplicationRecord
   WORK_BRANCH = "dev".freeze
   BASE_BRANCH = "main".freeze
 
+  # The project's commands (tests, lint, build...): what anyone on the project
+  # can run, in the sandbox, without writing a command line themselves.
+  MAX_COMMANDS = 20
+  COMMAND_NAME = /\A[A-Za-z0-9][A-Za-z0-9 _.:-]{0,39}\z/
+  MAX_COMMAND_LENGTH = 2000
+
   enum :status, %w[cloning ready failed].index_by(&:itself)
 
   belongs_to :user
+  # Whose token clones, pulls and pushes the repository (see #git_auth).
+  belongs_to :git_host, optional: true
   has_many :agent_runs
   has_many :tasks
   has_many :members, class_name: "ProjectMember"
@@ -14,6 +22,8 @@ class Project < ApplicationRecord
   # The tracker project the tasks come from: both set, or neither.
   validates :task_tracker, inclusion: { in: Trackers::SOURCES }, allow_nil: true
   validate :task_tracker_link
+  validate :git_host_matches_repository, if: :git_host
+  validate :commands_are_valid
 
   # Admins see every project; everyone else the ones they own or are assigned to.
   def self.visible_to(user)
@@ -38,7 +48,49 @@ class Project < ApplicationRecord
     Pulse.settings.projects_dir.join(repo_name)
   end
 
+  # The command line of the command named `name`, or nil.
+  def command_line(name)
+    commands.find { |c| c["name"] == name }&.fetch("command")
+  end
+
+  # Normalizes [{name, command}] as given by the API: stripped, in order.
+  def commands=(list)
+    super(Array(list).map do |c|
+      c = c.respond_to?(:to_unsafe_h) ? c.to_unsafe_h : c.to_h
+      { "name" => c["name"].to_s.strip, "command" => c["command"].to_s.strip }
+    end)
+  end
+
+  # The credentials for every git command on the repository: those of its git
+  # host, whoever runs it. None without one (SSH URLs use the server's keys).
+  def git_auth
+    git_host&.git_auth || Git::NO_AUTH
+  end
+
   private
+    def commands_are_valid
+      errors.add(:commands, "can't be more than #{MAX_COMMANDS}") if commands.size > MAX_COMMANDS
+      names = commands.map { |c| c["name"] }
+      commands.each do |c|
+        unless c["name"].match?(COMMAND_NAME)
+          errors.add(:commands, "name #{c["name"].inspect} must be 1-40 letters, digits, spaces or _.:-")
+        end
+        if c["command"].empty? || c["command"].length > MAX_COMMAND_LENGTH
+          errors.add(:commands, "#{c["name"].inspect} needs a command line of at most #{MAX_COMMAND_LENGTH} characters")
+        end
+      end
+      dups = names.select { |n| names.count { |m| m.casecmp?(n) } > 1 }.uniq
+      errors.add(:commands, "names must be unique: #{dups.join(", ")}") if dups.any?
+    end
+
+    def git_host_matches_repository
+      if git_host.user_id != user_id
+        errors.add(:git_host, "must be one of the project owner's")
+      elsif GitHosts.origin(repo_url) != git_host.origin
+        errors.add(:git_host, "is for #{git_host.host}, not this repository's host")
+      end
+    end
+
     def task_tracker_link
       if task_tracker && task_tracker_id.blank?
         errors.add(:base, "task_tracker_id is required with task_tracker")

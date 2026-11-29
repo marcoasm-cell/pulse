@@ -7,13 +7,13 @@
 	let { onadd }: { onadd: (h: GitHost) => void } = $props();
 
 	let open = $state(false);
-	let form = $state({ source: 'github' as GitHostSource, base_url: '', token: '' });
+	let form = $state({ source: 'github' as GitHostSource, name: '', base_url: '', token: '' });
 	let busy = $state(false);
 	let error = $state('');
 	const service = $derived(gitHostService(form.source));
 
 	function start() {
-		form = { source: 'github', base_url: '', token: '' };
+		form = { source: 'github', name: '', base_url: '', token: '' };
 		error = '';
 		open = true;
 	}
@@ -22,7 +22,7 @@
 		e.preventDefault();
 		busy = true;
 		error = '';
-		const body: GitHostInput = { token: form.token };
+		const body: GitHostInput = { name: form.name, token: form.token };
 		if (form.base_url) body.base_url = form.base_url;
 		try {
 			onadd(await api.connectGitHost(form.source, body));
@@ -45,6 +45,11 @@
 				</label>
 			{/each}
 		</div>
+		<label>
+			Name
+			<input bind:value={form.name} required maxlength="100" placeholder="Work {service.name}" autocomplete="off" />
+			<span class="muted hint">How you'll pick it for a project, e.g. which account it is.</span>
+		</label>
 		{#if service.baseUrl}
 			<label>
 				{service.baseUrl.label}

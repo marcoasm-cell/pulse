@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_000004) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -23,7 +23,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
     t.text "result"
     t.text "error"
     t.integer "process_id"
-    t.text "provider", null: false
+    t.text "provider"
     t.text "model"
     t.text "commit_sha"
     t.timestamptz "created_at", default: -> { "now()" }, null: false
@@ -31,10 +31,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
     t.timestamptz "finished_at"
     t.bigint "task_id"
     t.text "session_id"
+    t.text "kind", default: "agent", null: false
+    t.text "command_name"
     t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
     t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
     t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
     t.index ["user_id", "created_at"], name: "agent_runs_user_idx", order: { created_at: :desc }
+    t.check_constraint "(kind = 'agent'::text) = (provider IS NOT NULL) AND (kind = 'command'::text) = (command_name IS NOT NULL)", name: "agent_runs_kind_fields_check"
+    t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text])", name: "agent_runs_kind_check"
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "agent_runs_provider_check"
     t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
   end
@@ -48,9 +52,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
     t.text "host", null: false
-
+    t.text "name", null: false
+    t.index "user_id, lower(name)", name: "git_hosts_user_name_key", unique: true
+    t.index ["user_id", "host"], name: "git_hosts_user_host_idx"
     t.check_constraint "source = ANY (ARRAY['github'::text, 'gitlab'::text, 'gitea'::text])", name: "git_hosts_source_check"
-    t.unique_constraint ["user_id", "host"], name: "git_hosts_user_id_host_key"
   end
 
   create_table "integrations", force: :cascade do |t|
@@ -89,6 +94,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
     t.text "repo_name", null: false
     t.text "task_tracker"
     t.text "task_tracker_id"
+    t.bigint "git_host_id"
+    t.jsonb "commands", default: [], null: false
+    t.index ["git_host_id"], name: "projects_git_host_idx"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true
     t.index ["user_id"], name: "projects_user_idx"
     t.check_constraint "(task_tracker IS NULL) = (task_tracker_id IS NULL)", name: "projects_task_tracker_link_check"
@@ -138,6 +146,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_000003) do
   add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade
+  add_foreign_key "projects", "git_hosts", name: "projects_git_host_id_fkey", on_delete: :nullify
   add_foreign_key "projects", "users", name: "projects_user_id_fkey", on_delete: :cascade
   add_foreign_key "tasks", "projects", name: "tasks_project_id_fkey", on_delete: :cascade
   add_foreign_key "tasks", "users", column: "assignee_id", name: "tasks_assignee_id_fkey", on_delete: :nullify

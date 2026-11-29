@@ -75,22 +75,26 @@ projects' agent runs. Only the owner or an admin can rename, re-clone or delete 
 | POST | `/api/auth/login` | `{email, password}` → `{token, user}` |
 | GET/PATCH | `/api/me` | profile; PATCH `{name?, current_password?, new_password?}` |
 | GET/PUT | `/api/me/settings` | `{provider: "claude_code"\|"gemini", model?, token?, clear_token?}`; the token is never returned, only `has_token` |
-| GET/POST | `/api/me/git_hosts` | connected git hosts, any number, one per host: `{id, source, base_url, host, account, has_token}`; tokens are never returned. POST `{source: "github"\|"gitlab"\|"gitea", base_url?, token}` checks the token against the host first (400 if it fails, 409 if the host is already connected); `base_url` is the instance for self-hosted ones (e.g. `https://git.company.com`, required for `gitea`), empty for github.com / gitlab.com |
-| PATCH/DELETE | `/api/me/git_hosts/{id}` | PATCH `{base_url?, token?}` (an empty token keeps the saved one); DELETE disconnects it |
+| GET/POST | `/api/me/git_hosts` | connected git hosts, any number, several for the same host too (e.g. two accounts): `{id, name, source, base_url, host, account, has_token}`; tokens are never returned. POST `{source: "github"\|"gitlab"\|"gitea", name?, base_url?, token}` (`name` is what it's shown as, unique per user; the token's account without one) checks the token against the host first (400 if it fails); `base_url` is the instance for self-hosted ones (e.g. `https://git.company.com`, required for `gitea`), empty for github.com / gitlab.com |
+| PATCH/DELETE | `/api/me/git_hosts/{id}` | PATCH `{name?, base_url?, token?}` (an empty token keeps the saved one; `base_url` can't move it to another host while projects use it); DELETE disconnects it (409 while projects use it) |
 | GET | `/api/me/integrations` | connected trackers: `{source, base_url, username, account, has_token}`; tokens are never returned |
 | PUT/DELETE | `/api/me/integrations/{source}` | connect/update or disconnect a tracker (`jira`, `trello`, `openproject`, `github`, `gitlab`, `linear`); PUT `{base_url?, username?, token?}` checks the credentials first (400 if they fail); `token` is required the first time |
 | GET | `/api/me/integrations/{source}/projects` | the tracker's projects (Jira projects, Trello boards, OpenProject projects, GitHub/GitLab repositories, Linear teams) as `[{id, name}]`, loaded live, to link pulse projects to |
 | GET | `/api/users`, `/api/users/{id}` | admins only: profiles (no password hash) |
 | POST | `/api/users` | admins only: `{email, name, password, admin?}`; the first user to register is an admin |
 | PATCH | `/api/users/{id}` | admins only: `{email?, name?, password?, admin?}`; admins can't remove their own admin flag |
-| GET/POST | `/api/projects` | POST `{name, repo_url, task_tracker?, task_tracker_id?}` → 202, clones in background; 400 if the repo isn't reachable, 409 if its folder name is taken |
-| PATCH | `/api/projects/{id}` | `{name?, task_tracker?, task_tracker_id?}`; `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
+| GET/POST | `/api/projects` | POST `{name, repo_url, git_host_id?, task_tracker?, task_tracker_id?}` → 202, clones in background; `git_host_id` is the git host whose token it uses (omitted: the only one connected for the repo's host, 400 if there are several; `null`: none); 400 if the repo isn't reachable, 409 if its folder name is taken |
+| PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
 | GET/DELETE | `/api/projects/{id}` | DELETE removes the clone and its agent runs (refused while one is in progress) |
+| POST | `/api/projects/{id}/commands/{name}/run` | anyone who sees the project queues one of its commands → 201 with a run of `kind: "command"` (`command_name`, its command line in `prompt`, no provider). It runs like an agent run (one at a time per project, on the latest `dev`, in the sandbox) but with no token, its output and errors together in `result`, and everything it changed thrown away (ignored files are kept); it isn't reviewed, edited or continued |
+| POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only admins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
+| GET | `/api/projects/{id}/tree`, `/api/projects/{id}/file` | the repository, read-only, from git (never the working copy): `?path=&ref=`, `ref` a commit SHA (e.g. a run's) or empty for `dev` as last fetched. tree → `{sha, path, entries: [{name, path, type: "dir"\|"file"\|"symlink"\|"submodule", size}]}`; file → `{sha, path, type, size, binary, too_large, content}` (no content for binary files or over 1 MB; a symlink's is its target) |
 | POST | `/api/projects/{id}/clone` | retry a failed clone |
 | GET | `/api/projects/{id}/members` | users assigned to the project |
 | PUT/DELETE | `/api/projects/{id}/members/{user_id}` | admins only: assign (`{permission?}`, default `developer`) or unassign a user |
 | GET/POST | `/api/agent_runs` | GET `?project_id=&task_id=&status=&exclude_status=&limit=` (statuses comma-separated); POST `{project_id, prompt, parent_run_id?, task_id?, provider?, model?}`; `task_id` (a Pulse task of the same project) links the run to it |
 | GET/PATCH/DELETE | `/api/agent_runs/{id}` | PATCH `{prompt?, model?}` while queued |
+| GET | `/api/agent_runs/{id}/diff` | what the run changed, read from its commit (nothing is stored): `{commit_sha, url, additions, deletions, files: [{path, old_path, status, additions, deletions, binary, too_large, patch}]}`; `url` is the commit on the repository's site when known; 404 without a commit |
 | POST | `/api/agent_runs/{id}/cancel` | cancels a queued run or kills a running one |
 | POST | `/api/agent_runs/{id}/review` | `{status: "reviewed"\|"rejected"}` on a completed or failed run |
 | GET | `/api/tasks` | `?source=` (comma-separated, `pulse` for Pulse's own) → `{tasks: [{source, id, key, title, status, project, project_id, url, updated_at, assignee?}], errors: [{source, error}]}`: the open Pulse tasks of the user's projects and the open tasks assigned to the user in their connected trackers, most recently updated first |
@@ -99,13 +103,30 @@ projects' agent runs. Only the owner or an admin can rename, re-clone or delete 
 | GET | `/api/projects/{id}/assignees` | who its tasks can be assigned to: the owner and the members |
 | GET | `/healthz` | DB check |
 
-Git access: HTTPS URLs use the token of the git host the user connected for that URL's host
-(`/api/me/git_hosts`: github.com, gitlab.com and any number of self-hosted GitHub Enterprise,
-GitLab or Gitea/Forgejo servers), a PAT with push
-access. A token is only ever sent to its own host; a repository on a host the user hasn't
-connected is accessed without credentials. Cloning
-uses the project owner's credentials, agent runs use those of the user who created the run. SSH URLs use the `pulse` user's SSH keys in
+Git access: an HTTPS project is linked to one of its owner's git hosts (`git_host_id`;
+`/api/me/git_hosts`: github.com, gitlab.com and any number of self-hosted GitHub Enterprise,
+GitLab or Gitea/Forgejo servers, several per host if needed), a PAT with push access, and
+every clone, pull and push uses that token, whoever started the run. It must be on the
+repository's host, so a token is only ever sent to its own host; a project without one is
+accessed without credentials. Credential helpers (`~/.git-credentials`, keychains) are turned
+off for these git commands. SSH URLs use the `pulse` user's SSH keys in
 `/var/lib/pulse/.ssh`. Provider, git and tracker tokens are AES-256-GCM encrypted in the DB.
+
+Sandbox: the agent CLIs run isolated with [bubblewrap](https://github.com/containers/bubblewrap)
+(`[sandbox]` in the config, on by default). Inside, the CLI sees the project's clone at
+`/workspace` (its `.git` read-only), the project's own home at `/home/agent` (kept between
+runs for CLI sessions and caches, under `sandbox/<project id>` next to `projects_dir`), the
+read-only system and the network, and only the run's provider token in its environment.
+It doesn't see the Pulse config (encryption key, JWT secret), Pulse's environment (database
+URL), the service user's home (SSH keys, other projects) or other processes. Pulse's own git
+commands run with hooks and fsmonitor off, so nothing the agent leaves in the clone runs
+outside the sandbox. When the sandbox can't start, runs fail rather than run without it:
+check with `bin/rails pulse:sandbox_check` (the dispatcher also logs it at start). bubblewrap
+needs unprivileged user namespaces: in Docker that means relaxing the container's seccomp,
+AppArmor and /proc masking (`security_opt: seccomp=unconfined, apparmor=unconfined,
+systempaths=unconfined`), and on Ubuntu 24.04 hosts possibly
+`kernel.apparmor_restrict_unprivileged_userns=0`. Set `enabled = false` only where every
+user is trusted (e.g. development).
 
 ## API layout
 

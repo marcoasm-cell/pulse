@@ -33,17 +33,19 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     assert_equal "ghp-secret", @user.git_hosts.last.token
     assert_equal "Bearer ghp-secret", Trackers.transport.requests.last[:headers]["Authorization"]
 
-    # One connection per host.
-    assert_equal({ "error" => "github.com is already connected" }, connect(source: "github", token: "other"))
-    assert_response :conflict
-
     # An empty token keeps the saved one.
     patch "/api/me/git_hosts/#{body["id"]}", params: { token: "" }, headers: auth(@token), as: :json
     assert_response :ok
     assert_equal "Bearer ghp-secret", Trackers.transport.requests.last[:headers]["Authorization"]
 
+    # Several connections for the same host, e.g. two accounts.
+    fake("GET api.github.com/user" => [ 200, { login: "ana-work" } ])
+    work = connect(source: "github", token: "ghp-work")
+    assert_response :created
+    assert_equal [ "github.com", "ana-work" ], work.values_at("host", "account")
+
     get "/api/me/git_hosts", headers: auth(@token)
-    assert_equal [ "github.com" ], response.parsed_body.map { |h| h["host"] }
+    assert_equal [ [ "github.com", "ana" ], [ "github.com", "ana-work" ] ], response.parsed_body.map { |h| h.values_at("host", "account") }
 
     delete "/api/me/git_hosts/#{body["id"]}", headers: auth(@token)
     assert_response :no_content
@@ -56,6 +58,33 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     connect(source: "gitlab", token: "nope")
     assert_equal({ "error" => "could not connect to gitlab.com: access denied (HTTP 401); check the credentials" }, response.parsed_body)
     assert_empty @user.git_hosts
+
+    # A host of another kind that answers without an account.
+    fake("GET gitlab.com/api/v3/user" => [ 200, { message: "ok" } ])
+    connect(source: "github", base_url: "https://gitlab.com", token: "glpat")
+    assert_equal({ "error" => "could not connect to gitlab.com: it didn't say who the token belongs to; check it's a github server" },
+      response.parsed_body)
+    assert_empty @user.git_hosts
+  end
+
+  test "git hosts are named, uniquely per user" do
+    fake("GET api.github.com/user" => [ 200, { login: "ana" } ])
+
+    work = connect(source: "github", name: "  Work GitHub ", token: "t")
+    assert_equal [ "Work GitHub", "ana" ], work.values_at("name", "account")
+    assert_equal({ "error" => "Name has already been taken" }, connect(source: "github", name: "work github", token: "t"))
+    assert_equal({ "error" => "Name can't be blank" }, connect(source: "github", name: " ", token: "t"))
+    assert_equal "ana", connect(source: "github", token: "t")["name"]
+
+    patch "/api/me/git_hosts/#{work["id"]}", params: { name: "Personal" }, headers: auth(@token), as: :json
+    assert_equal "Personal", response.parsed_body["name"]
+    patch "/api/me/git_hosts/#{work["id"]}", params: { name: "ANA" }, headers: auth(@token), as: :json
+    assert_equal({ "error" => "Name has already been taken" }, response.parsed_body)
+
+    # Another user can use the same names.
+    other = register(email: "bruno@example.com")["token"]
+    post "/api/me/git_hosts", params: { source: "github", name: "Personal", token: "t" }, headers: auth(other), as: :json
+    assert_response :created
   end
 
   test "any number of self-hosted instances, each with its own API" do
@@ -73,36 +102,102 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     connect(source: "gitea", base_url: "https://codeberg.org", token: "t")
     assert_equal "token t", Trackers.transport.requests.last[:headers]["Authorization"]
 
+    # Named after the account unless given a name; listed by name.
     get "/api/me/git_hosts", headers: auth(@token)
-    assert_equal [ "codeberg.org", "ghe.acme.com", "git.companyx.com", "git.companyy.com:8443", "gitlab.com" ],
-      response.parsed_body.map { |h| h["host"] }
+    assert_equal [ %w[ana gitlab.com], %w[ana-cb codeberg.org], %w[ana-ghe ghe.acme.com], %w[ana.x git.companyx.com], %w[ana.y git.companyy.com:8443] ],
+      response.parsed_body.map { |h| h.values_at("name", "host") }
 
-    # Moving a connection onto a host that's already connected is refused.
-    patch "/api/me/git_hosts/#{x["id"]}", params: { base_url: "https://codeberg.org" }, headers: auth(@token), as: :json
-    assert_response :conflict
+    # A connection projects use can't move to another host.
+    Project.create!(user: @user, name: "App", repo_url: "https://git.companyx.com/team/app.git", repo_name: "app", git_host_id: x["id"])
+    patch "/api/me/git_hosts/#{x["id"]}", params: { base_url: "https://git.companyy.com" }, headers: auth(@token), as: :json
+    assert_equal({ "error" => "Base url can't move to another host while projects use this connection" }, response.parsed_body)
   end
 
-  test "each repository gets the token of its own host, and only that host" do
-    GitHost.create!(user: @user, source: "github", token: "gh", account: "ana")
-    GitHost.create!(user: @user, source: "gitlab", token: "gl", account: "ana")
-    GitHost.create!(user: @user, source: "gitlab", base_url: "https://git.companyx.com", token: "cx", account: "ana")
-    GitHost.create!(user: @user, source: "gitea", base_url: "https://codeberg.org:8443", token: "cb", account: "ana-cb")
+  test "a project uses the token of its git host, which must be on its repository's host" do
+    gh = GitHost.create!(user: @user, source: "github", name: "gh", token: "gh", account: "ana")
+    gl = GitHost.create!(user: @user, source: "gitlab", name: "gl", token: "gl", account: "ana")
+    cx = GitHost.create!(user: @user, source: "gitlab", base_url: "https://git.companyx.com", name: "cx", token: "cx", account: "ana")
+    cb = GitHost.create!(user: @user, source: "gitea", base_url: "https://codeberg.org:8443", name: "cb", token: "cb", account: "ana-cb")
+    project = ->(url, git_host) { Project.new(user: @user, name: "x", repo_url: url, repo_name: "x", git_host:) }
 
-    github = @user.git_auth_for("https://x-access-token@GitHub.com/acme/app.git")
+    github = project.("https://x-access-token@GitHub.com/acme/app.git", gh).git_auth
     assert_equal [ "x-access-token", "gh", "https://github.com/" ], [ github.username, github.token, github.url ]
-    gitlab = @user.git_auth_for("https://gitlab.com/acme/app.git")
+    gitlab = project.("https://gitlab.com/acme/app.git", gl).git_auth
     assert_equal [ "oauth2", "gl", "https://gitlab.com/" ], [ gitlab.username, gitlab.token, gitlab.url ]
-    companyx = @user.git_auth_for("https://git.companyx.com/team/app.git")
+    companyx = project.("https://git.companyx.com/team/app.git", cx).git_auth
     assert_equal [ "oauth2", "cx", "https://git.companyx.com/" ], [ companyx.username, companyx.token, companyx.url ]
-    codeberg = @user.git_auth_for("https://codeberg.org:8443/acme/app.git")
+    codeberg = project.("https://codeberg.org:8443/acme/app.git", cb).git_auth
     assert_equal [ "ana-cb", "cb", "https://codeberg.org:8443/" ], [ codeberg.username, codeberg.token, codeberg.url ]
+    assert_equal Git::NO_AUTH, project.("git@github.com:acme/app.git", nil).git_auth
 
-    # No token for other hosts (not even a look-alike), other ports or SSH.
-    assert_equal Git::NO_AUTH, @user.git_auth_for("https://github.com.evil.example/acme/app.git")
-    assert_equal Git::NO_AUTH, @user.git_auth_for("https://gitlab.com:8443/acme/app.git")
-    assert_equal Git::NO_AUTH, @user.git_auth_for("git@github.com:acme/app.git")
-    assert_equal Git::NO_AUTH, User.register!(email: "bruno@example.com", name: "B", password: "password123")
-      .git_auth_for("https://github.com/acme/app.git")
+    # Never on another host (not even a look-alike), another port, SSH, or someone else's.
+    [ "https://github.com.evil.example/acme/app.git", "https://github.com:8443/acme/app.git", "git@github.com:acme/app.git" ].each do |url|
+      assert_equal [ "Git host is for github.com, not this repository's host" ], project.(url, gh).tap(&:validate).errors.full_messages
+    end
+    bruno = User.register!(email: "bruno@example.com", name: "B", password: "password123")
+    other = Project.new(user: bruno, name: "x", repo_url: "https://github.com/acme/app.git", repo_name: "x", git_host: gh)
+    assert_equal [ "Git host must be one of the project owner's" ], other.tap(&:validate).errors.full_messages
+
+    assert_equal [ gh ], GitHosts.for_url(@user, "https://GitHub.com/acme/app.git").to_a
+    assert_empty GitHosts.for_url(@user, "git@github.com:acme/app.git")
+  end
+
+  test "projects are created and switched between git hosts" do
+    personal = GitHost.create!(user: @user, source: "github", name: "personal", token: "personal", account: "ana")
+    url = "https://github.com/acme/app.git"
+    checked = stub_cloner
+
+    # The only connection for the host is used by default.
+    post "/api/projects", params: { name: "App", repo_url: url }, headers: auth(@token), as: :json
+    assert_response :accepted
+    app = Project.find(response.parsed_body["id"])
+    assert_equal [ personal.id, personal.id ], [ response.parsed_body["git_host_id"], app.git_host_id ]
+    assert_equal "personal", checked.last.token
+
+    # With several, one has to be chosen.
+    work = GitHost.create!(user: @user, source: "github", name: "work", token: "work", account: "ana-work")
+    create = ->(**params) { post "/api/projects", params: { name: "Site", repo_url: "https://github.com/acme/site.git", **params }, headers: auth(@token), as: :json }
+    create.()
+    assert_equal({ "error" => "github.com has 2 git hosts connected; choose one with git_host_id" }, response.parsed_body)
+    create.(git_host_id: GitHost.create!(user: User.register!(email: "b@example.com", name: "B", password: "password123"),
+      source: "github", name: "theirs", token: "theirs").id)
+    assert_match(/\Agit host \d+ not found\z/, response.parsed_body["error"])
+    create.(git_host_id: GitHost.create!(user: @user, source: "gitlab", name: "gl", token: "gl").id)
+    assert_equal({ "error" => "Git host is for gitlab.com, not this repository's host" }, response.parsed_body)
+    create.(git_host_id: work.id)
+    assert_response :accepted
+    assert_equal "work", checked.last.token
+    create.(name: "Public", repo_url: "https://github.com/acme/public.git", git_host_id: nil)
+    assert_response :accepted
+    assert_nil response.parsed_body["git_host_id"]
+    assert_equal Git::NO_AUTH, checked.last
+
+    # Switching checks the new credentials reach the repository.
+    patch "/api/projects/#{app.id}", params: { git_host_id: work.id }, headers: auth(@token), as: :json
+    assert_response :ok
+    assert_equal [ work.id, "work" ], [ app.reload.git_host_id, checked.last.token ]
+    count = checked.size
+    patch "/api/projects/#{app.id}", params: { name: "Renamed" }, headers: auth(@token), as: :json
+    assert_equal [ work.id, count ], [ app.reload.git_host_id, checked.size ], "unchanged, not re-checked"
+
+    # A connection in use can't be disconnected.
+    delete "/api/me/git_hosts/#{work.id}", headers: auth(@token)
+    assert_equal({ "error" => "used by Renamed, Site; link them to another git host first" }, response.parsed_body)
+    assert_response :conflict
+    delete "/api/me/git_hosts/#{personal.id}", headers: auth(@token)
+    assert_response :no_content
+  ensure
+    unstub_cloner
+  end
+
+  test "runs use the project's git host, whoever starts them" do
+    owner = GitHost.create!(user: @user, source: "github", name: "owners", token: "owners", account: "ana")
+    project = Project.create!(user: @user, name: "App", repo_url: "https://github.com/acme/app.git", repo_name: "app", git_host: owner)
+    member = User.register!(email: "cy@example.com", name: "Cy", password: "password123")
+    GitHost.create!(user: member, source: "github", name: "members", token: "members", account: "cy")
+    run = AgentRun.create!(user: member, project:, prompt: "x", provider: "claude_code")
+
+    assert_equal "owners", run.project.git_auth.token
   end
 
   test "creating a project on a host that isn't connected says where to connect it" do
@@ -110,4 +205,25 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
     assert_match(/connect git\.invalid in Settings → Git hosts\z/, response.parsed_body["error"])
   end
+
+  private
+    # Records the credentials each repository check is made with, and doesn't clone.
+    def stub_cloner
+      checked = []
+      cloner = ProjectCloner.singleton_class
+      cloner.alias_method :original_remote_branches, :remote_branches
+      cloner.alias_method :original_start, :start
+      cloner.define_method(:remote_branches) { |_url, auth| checked << auth; %w[main] }
+      cloner.define_method(:start) { |*| }
+      checked
+    end
+
+    def unstub_cloner
+      cloner = ProjectCloner.singleton_class
+      return unless cloner.method_defined?(:original_start)
+
+      cloner.alias_method :remote_branches, :original_remote_branches
+      cloner.alias_method :start, :original_start
+      cloner.remove_method :original_remote_branches, :original_start
+    end
 end

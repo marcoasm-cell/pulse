@@ -1,4 +1,6 @@
-# Runs an agent run that has already been claimed (status `running`) and records the outcome.
+# Runs a run that has already been claimed (status `running`) and records the
+# outcome: an agent run's provider CLI, then commits and pushes what it changed;
+# a command run's command, keeping nothing. Both in the sandbox, on the latest `dev`.
 class AgentRunner
   # Keep at most this much of the provider's output in `agent_runs.result`.
   MAX_RESULT_BYTES = 64 * 1024
@@ -103,23 +105,37 @@ class AgentRunner
     @run.finish!("completed", result: output, commit_sha:)
   rescue Cancelled => e
     Rails.logger.info("run cancelled: run_id=#{@run.id}")
+    discard_changes
     @run.finish!("cancelled", result: e.output)
   rescue => e
     Rails.logger.warn("run failed: run_id=#{@run.id} error=#{e.message}")
+    discard_changes
     @run.finish!("failed", result: e.try(:output), error: e.message)
   ensure
     Pulse.running.delete(@run.id)
   end
 
   private
+    # A run that fails or is cancelled leaves nothing behind: what the agent
+    # changed (and a commit that couldn't be pushed) is reverted right away.
+    # Nothing reached the remote, since only completed runs push.
+    def discard_changes
+      return unless @synced_branch
+
+      Git.discard(@run.project.dir, @synced_branch)
+      Rails.logger.info("run changes reverted: run_id=#{@run.id}")
+    rescue Git::Error => e
+      Rails.logger.warn("could not revert run changes: run_id=#{@run.id} error=#{e.message}")
+    end
+
     def execute
       project = @run.project
       project.branch or raise Failure, "project has no branch (not cloned?)"
       # Runs always commit to `dev`, never to `main`: projects cloned on `main`
       # get a `dev` created from it.
       branch = Project::WORK_BRANCH
-      settings = @run.user.settings
-      auth = @run.user.git_auth_for(project.repo_url)
+      # The project's credentials, whoever started the run.
+      auth = project.git_auth
 
       begin
         if Git.set_origin(project.dir, project.repo_url)
@@ -133,7 +149,16 @@ class AgentRunner
       end
       project.update_column(:branch, branch) if project.branch != branch
       Git.sync(project.dir, branch, auth)
-      output = run_agent(project.dir, settings.token)
+      # From here on the agent or command may change the working copy.
+      @synced_branch = branch
+      if @run.command?
+        output = run_command
+        # Whatever it changed (formatters, generated files) isn't kept; ignored
+        # files (dependencies, build caches) are, for the next runs.
+        discard_changes
+        return [ output, nil ]
+      end
+      output = run_agent(@run.user.settings.token)
 
       config = Pulse.settings
       commit_sha = begin
@@ -149,7 +174,7 @@ class AgentRunner
 
     # Resumes the parent run's conversation when possible, and falls back to
     # a fresh one with the earlier runs as text when that session is gone.
-    def run_agent(dir, token)
+    def run_agent(token)
       if SESSION_PROVIDERS.include?(@run.provider)
         # Set before starting, so a cancelled or timed-out run can be resumed too.
         @run.update_column(:session_id, SecureRandom.uuid)
@@ -157,7 +182,7 @@ class AgentRunner
 
       if (resume = self.class.resumable_session(@run))
         begin
-          return run_provider(dir, self.class.resume_prompt(@run), token, resume:)
+          return run_provider(self.class.resume_prompt(@run), token, resume:)
         rescue Cancelled
           raise
         rescue Failure => e
@@ -166,10 +191,10 @@ class AgentRunner
           Rails.logger.info("run session gone, starting a new one: run_id=#{@run.id} session=#{resume}")
         end
       end
-      run_provider(dir, self.class.build_prompt(@run), token)
+      run_provider(self.class.build_prompt(@run), token)
     end
 
-    def run_provider(dir, prompt, token, resume: nil)
+    def run_provider(prompt, token, resume: nil)
       provider = Pulse.settings.providers.fetch(@run.provider) { raise Failure, "unknown provider" }
       argv = [ provider.command, *provider.args ]
       argv += [ "--model", @run.model ] if @run.model
@@ -179,22 +204,36 @@ class AgentRunner
       argv += [ "--session-id", @run.session_id ] if @run.session_id
       argv += [ "-p", prompt ]
 
+      # Only the token reaches the CLI, not Pulse's environment.
+      run_process(argv, name: provider.command, env: token_env(token))
+    end
+
+    # The project's command through `sh -c`, without any token. Its output and
+    # errors together, as in a terminal.
+    def run_command
+      run_process([ "sh", "-c", @run.prompt ], name: @run.command_name, merge_output: true)
+    end
+
+    # Runs `argv` in the project's sandbox and returns its output; raises
+    # Failure (Cancelled) when it fails, times out or is cancelled.
+    def run_process(argv, name:, env: {}, merge_output: false)
       out_r, out_w = IO.pipe
-      err_r, err_w = IO.pipe
-      # Own process group, so cancelling also stops anything the CLI spawned.
+      err_r, err_w = IO.pipe unless merge_output
+      env, argv, chdir = Sandbox.command(@run.project, argv, env:)
+      # Own process group, so cancelling also stops anything it spawned (and
+      # bwrap takes down the whole sandbox with it).
       pid = begin
-        Process.spawn(token_env(token), *argv, chdir: dir.to_s, pgroup: true,
-          in: File::NULL, out: out_w, err: err_w)
+        Process.spawn(env, *argv, chdir:, pgroup: true, in: File::NULL, out: out_w, err: err_w || out_w)
       rescue SystemCallError => e
-        raise Failure, "start #{provider.command}: #{e.message}"
+        raise Failure, "start #{name}: #{e.message}"
       ensure
         out_w.close
-        err_w.close
+        err_w&.close
       end
       @run.update_column(:process_id, pid)
 
       stdout = Thread.new { out_r.read }
-      stderr = Thread.new { err_r.read }
+      stderr = Thread.new { err_r.read } if err_r
       waiter = Process.detach(pid)
       ending = wait(waiter)
       unless ending == :exited
@@ -205,9 +244,9 @@ class AgentRunner
         waiter.join
       end
       output = self.class.tail(stdout.value)
-      errors = self.class.tail(stderr.value)
+      errors = stderr ? self.class.tail(stderr.value).strip : ""
       out_r.close
-      err_r.close
+      err_r&.close
 
       case ending
       when :cancelled then raise Cancelled.new("cancelled", output:)
@@ -218,7 +257,7 @@ class AgentRunner
       return output if status.success?
 
       exit = status.exitstatus ? "exit status: #{status.exitstatus}" : "signal: #{status.termsig}"
-      raise Failure.new("#{provider.command} exited with #{exit}: #{errors.strip}", output:)
+      raise Failure.new("#{name} exited with #{exit}#{": #{errors}" if errors.present?}", output:)
     end
 
     # Waits for the provider to exit, to be cancelled or to time out.

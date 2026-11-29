@@ -10,3 +10,7 @@ agent_instructions = ""
 author_name = "Pulse"
 author_email = "pulse@test"
 
+
+# Off: tests that need it turn it on (see SandboxTest).
+[sandbox]
+enabled = false

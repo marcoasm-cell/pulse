@@ -35,7 +35,7 @@
 	{#if mode === 'register'}
 		<input placeholder="Name" bind:value={name} required />
 	{/if}
-	<input type="password" placeholder="Password" bind:value={password} required minlength="8" />
+	<input type="password" placeholder="Password" bind:value={password} required minlength="6" />
 	{#if error}<p class="error">{error}</p>{/if}
 	<button class="primary" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Register'}</button>
 	<button type="button" onclick={() => (mode = mode === 'login' ? 'register' : 'login')}>

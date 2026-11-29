@@ -38,7 +38,7 @@ class ProjectCloner
 
   private
     def clone
-      auth = @project.user.git_auth_for(@project.repo_url)
+      auth = @project.git_auth
       url = @project.repo_url
       dest = @project.dir
       root = Pulse.settings.projects_dir

@@ -38,6 +38,18 @@ author_email = "pulse@localhost"
 # CLIs that run the prompts. Pulse adds `--model <model>` (if set) and `-p <prompt>`,
 # runs them inside the project folder, and passes the user's token as
 # ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN (Claude Code) or GEMINI_API_KEY (Gemini).
+# Agent runs are isolated with bubblewrap: the CLI sees the project folder (its .git
+# read-only), its own home and the read-only system, not this file, Pulse's
+# environment, the service user's home or other processes. When it can't start, runs
+# fail instead of running without it; check with `bin/rails pulse:sandbox_check`.
+[sandbox]
+enabled = true
+# bwrap = "bwrap"
+# Extra read-only folders, e.g. CLIs installed outside /usr (folders named `bin` go on PATH).
+# paths = []
+# Each project's home (CLI sessions, caches). Defaults to `sandbox` next to projects_dir.
+# homes_dir = "/var/lib/pulse/dev/sandbox"
+
 [providers.claude_code]
 command = "claude"
 args = ["--permission-mode", "acceptEdits"]

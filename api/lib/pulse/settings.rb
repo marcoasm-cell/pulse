@@ -26,9 +26,14 @@ module Pulse
 
     ProviderCommand = Data.define(:command, :args)
 
+    # How agent runs are isolated (see Sandbox): bubblewrap at `bwrap`, with
+    # `paths` also visible (read-only) besides the system, and each project's
+    # home under `homes_dir`.
+    SandboxSettings = Data.define(:enabled, :bwrap, :paths, :homes_dir)
+
     attr_reader :path, :listen, :database_url, :encryption_key, :jwt_secret, :jwt_ttl_hours,
       :allow_registration, :projects_dir, :dispatch_cron, :max_parallel_runs,
-      :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions
+      :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions, :sandbox
 
     def self.current
       @current ||= load(ENV["PULSE_CONFIG"] || DEFAULT_PATHS.fetch(env))
@@ -77,6 +82,7 @@ module Pulse
       }
       # Empty to send the prompts as they are.
       @agent_instructions = data.fetch("agent_instructions", DEFAULT_AGENT_INSTRUCTIONS).strip
+      @sandbox = sandbox_settings(data.fetch("sandbox", {}), path)
 
       raise ArgumentError, "jwt_secret must be at least 32 characters" if jwt_secret.length < 32
     end
@@ -87,6 +93,17 @@ module Pulse
     end
 
     private
+      # On unless turned off: runs fail rather than run without it.
+      def sandbox_settings(section, path)
+        base = path ? File.dirname(path) : Dir.pwd
+        SandboxSettings.new(
+          enabled: section.fetch("enabled", true),
+          bwrap: section.fetch("bwrap", "bwrap"),
+          paths: Array(section.fetch("paths", [])).map { |p| File.expand_path(p, base) },
+          homes_dir: Pathname(section.fetch("homes_dir") { projects_dir.parent.join("sandbox").to_s }).expand_path(base)
+        )
+      end
+
       # Extra `args` are added before the prompt, e.g. permission flags.
       def provider(section, command, args)
         section ||= {}

@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, type Project, type TrackerSource } from '#lib/api.ts';
+	import { api, type Project, type ProjectCommand, type TrackerSource } from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
+	import CommandsEditor from '#lib/CommandsEditor.svelte';
+	import GitHostField from '#lib/GitHostField.svelte';
+	import { session } from '#lib/session.svelte.ts';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import TaskTrackerFields from '#lib/TaskTrackerFields.svelte';
 
@@ -13,6 +16,10 @@
 	// '' = not linked to a tracker project.
 	let tracker = $state<TrackerSource | ''>('');
 	let trackerId = $state('');
+	let gitHostId = $state<number | null>(null);
+	let commands = $state<ProjectCommand[]>([]);
+	// Only the owner's own connections can be picked, so only they see the field.
+	const ownsProject = $derived(project?.user_id === session.user?.id);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -23,6 +30,8 @@
 				name = p.name;
 				tracker = p.task_tracker ?? '';
 				trackerId = p.task_tracker_id ?? '';
+				gitHostId = p.git_host_id;
+				commands = p.commands.map((c) => ({ ...c }));
 			},
 			(err) => (error = message(err))
 		);
@@ -35,6 +44,8 @@
 		try {
 			await api.updateProject(id, {
 				name,
+				...(ownsProject && { git_host_id: gitHostId }),
+				commands,
 				task_tracker: tracker || null,
 				task_tracker_id: tracker ? trackerId : null
 			});
@@ -67,7 +78,9 @@
 {#if project}
 	<form class="card" onsubmit={save}>
 		<label>Name <input bind:value={name} required /></label>
+		{#if ownsProject}<GitHostField repoUrl={project.repo_url} bind:value={gitHostId} />{/if}
 		<TaskTrackerFields bind:tracker bind:trackerId saved={project} />
+		<CommandsEditor bind:commands />
 		<dl>
 			<dt>Repository</dt>
 			<dd>{project.repo_url}</dd>

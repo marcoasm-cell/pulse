@@ -25,14 +25,22 @@ Rails.application.routes.draw do
       get "assignees", on: :member
       resources :members, only: %i[index update destroy], controller: "project_members"
       resources :tasks, only: %i[index create], controller: "project_tasks"
+      get "tree" => "project_files#tree"
+      get "file" => "project_files#show"
+      post "commands/:name/run" => "project_commands#run", constraints: { name: %r{[^/]+} }, format: false
+      post "terminal" => "project_terminals#create"
     end
 
     resources :agent_runs, only: %i[index show create update destroy] do
       post "cancel", on: :member
       post "review", on: :member
+      get "diff", on: :member
     end
 
     resources :tasks, only: %i[index show update destroy]
+
+    # The web terminal's WebSocket; the ticket comes from POST /api/projects/:id/terminal.
+    get "terminal/:ticket" => TerminalSocket.new, format: false
 
     match "*path", to: "base#not_found", via: :all, format: false
   end

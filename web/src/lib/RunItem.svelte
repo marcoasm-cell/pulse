@@ -2,6 +2,7 @@
 	import { api, type AgentRun } from './api';
 	import { duration, firstLine, message, timeAgo } from './format';
 	import Icon from './Icon.svelte';
+	import RunChanges from './RunChanges.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
 	let { run, onchange }: { run: AgentRun; onchange: () => void } = $props();
@@ -14,7 +15,10 @@
 	let error = $state('');
 
 	const pending = $derived(run.status === 'queued' || run.status === 'running');
-	const reviewable = $derived(run.status === 'completed' || run.status === 'failed');
+	// Command runs (one of the project's commands) and terminal sessions aren't
+	// reviewed or continued.
+	const isCommand = $derived(run.kind !== 'agent');
+	const reviewable = $derived(!isCommand && (run.status === 'completed' || run.status === 'failed'));
 
 	async function act(fn: () => Promise<unknown>) {
 		busy = true;
@@ -51,7 +55,13 @@
 		<button class="title" onclick={() => (open = !open)} aria-expanded={open}>
 			<span class="chevron" class:open><Icon name="chevron" size={14} /></span>
 			<span class="id">#{run.id}</span>
-			<span class="text">{firstLine(run.prompt)}</span>
+			{#if isCommand}
+				<span class="text"
+					><code class="command">{run.kind === 'terminal' ? 'terminal session' : `$ ${run.command_name}`}</code></span
+				>
+			{:else}
+				<span class="text">{firstLine(run.prompt)}</span>
+			{/if}
 		</button>
 		<span class="meta muted">
 			{#if run.status === 'running'}
@@ -88,7 +98,7 @@
 					<Icon name="x" size={14} /> Reject
 				</button>
 			{/if}
-			{#if !pending}
+			{#if !pending && !isCommand}
 				<button
 					title={run.session_id
 						? 'Send another prompt in the same conversation'
@@ -127,8 +137,9 @@
 			<pre>{run.prompt}</pre>
 			{#if run.result}<pre>{run.result}</pre>{/if}
 			{#if run.error}<pre class="error">{run.error}</pre>{/if}
+			{#if run.commit_sha}<RunChanges runId={run.id} projectId={run.project_id} />{/if}
 			<p class="muted">
-				{run.provider}{run.model ? ` · ${run.model}` : ''} · created {new Date(
+				{isCommand ? run.kind : run.provider}{run.model ? ` · ${run.model}` : ''} · created {new Date(
 					run.created_at
 				).toLocaleString()}
 				{#if run.started_at}· took {duration(run.started_at, run.finished_at)}{/if}
@@ -139,6 +150,9 @@
 </li>
 
 <style>
+	.command {
+		font-size: 0.85em;
+	}
 	.run {
 		list-style: none;
 		padding: 0.6rem 0.9rem;

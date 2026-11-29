@@ -1,7 +1,9 @@
 #!/bin/sh
 # Test stand-in for a provider CLI: called as
 # `fake_provider [--model M] [--resume S --fork-session] [--session-id S] -p PROMPT`.
-# The prompt says what to do: "write <file>", "fail", "sleep" or anything else (no changes).
+# The prompt says what to do: "write <file>", "fail" (after writing failed.txt),
+# "sleep" (after writing sleeping.txt), "probe <secret file>" (writes probe.txt
+# with what it could reach; see SandboxTest) or anything else (no changes).
 # Sessions are files under .git/fake-sessions (git ignores .git, so they aren't committed).
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -29,7 +31,19 @@ if [ -n "$session" ]; then
 fi
 case "$prompt" in
     write\ *) file=$(echo "$prompt" | head -n1 | cut -d' ' -f2); echo "token=$ANTHROPIC_API_KEY" > "$file"; echo "wrote $file" ;;
-    fail*) echo "partial output"; echo "boom" >&2; exit 3 ;;
-    sleep*) sleep 30 ;;
+    fail*) echo "half done" > failed.txt; echo "partial output"; echo "boom" >&2; exit 3 ;;
+    sleep*) echo "half done" > sleeping.txt; sleep 30 ;;
+    probe\ *)
+        secret=$(echo "$prompt" | head -n1 | cut -d' ' -f2)
+        {
+            echo "pwd=$(pwd)"
+            echo "home=$HOME"
+            if cat "$secret" >/dev/null 2>&1; then echo "secret=read"; else echo "secret=hidden"; fi
+            echo "pulse_env=$(env | grep -c '^PULSE')"
+            if echo x > .git/hooks/post-commit 2>/dev/null; then echo "git=writable"; else echo "git=read-only"; fi
+            echo "processes=$(ls /proc | grep -c '^[0-9]')"
+            echo "token=$ANTHROPIC_API_KEY"
+        } > probe.txt
+        echo probed ;;
     *) echo "nothing to do" ;;
 esac

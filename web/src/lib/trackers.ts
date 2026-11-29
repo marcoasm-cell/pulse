@@ -23,6 +23,8 @@ export interface Tracker extends Service {
 
 // What IntegrationCard shows of a saved connection; tokens are never returned.
 export interface Connection {
+	// Git hosts only: the name the user gave it.
+	name?: string;
 	base_url: string | null;
 	username?: string | null;
 	host?: string;
@@ -30,6 +32,7 @@ export interface Connection {
 }
 
 export interface ConnectionInput {
+	name?: string;
 	base_url?: string;
 	username?: string;
 	token?: string;

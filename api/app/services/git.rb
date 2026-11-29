@@ -10,13 +10,21 @@ module Git
   Auth = Data.define(:username, :token, :url) do
     def initialize(username: nil, token: nil, url: nil) = super
 
-    # Passed through the environment so the token never appears in argv or .git/config.
+    # Git config passed through the environment, so the token never appears in
+    # argv or .git/config. Credential helpers are turned off: git uses this
+    # token or none, never one the service user has stored (~/.git-credentials,
+    # a keychain...). Hooks and fsmonitor are off too: nothing a clone holds
+    # runs code when Pulse uses git on it.
     def env
-      return {} unless token
-
-      basic = Base64.strict_encode64("#{username || "x-access-token"}:#{token}")
-      { "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => url ? "http.#{url}.extraHeader" : "http.extraHeader",
-        "GIT_CONFIG_VALUE_0" => "Authorization: Basic #{basic}" }
+      config = { "credential.helper" => "", "core.hooksPath" => "/dev/null", "core.fsmonitor" => "false" }
+      if token
+        basic = Base64.strict_encode64("#{username || "x-access-token"}:#{token}")
+        config[url ? "http.#{url}.extraHeader" : "http.extraHeader"] = "Authorization: Basic #{basic}"
+      end
+      config.each_with_index.with_object({ "GIT_CONFIG_COUNT" => config.size.to_s }) do |((key, value), i), env|
+        env["GIT_CONFIG_KEY_#{i}"] = key
+        env["GIT_CONFIG_VALUE_#{i}"] = value
+      end
     end
   end
 
@@ -68,8 +76,14 @@ module Git
   def sync(dir, branch, auth)
     run(dir, auth, "fetch", "origin", branch, what: "fetch")
     run(dir, auth, "checkout", "-B", branch, "origin/#{branch}", what: "checkout")
-    run(dir, auth, "reset", "--hard", "origin/#{branch}", what: "reset")
-    run(dir, auth, "clean", "-fd", what: "clean")
+    discard(dir, branch)
+  end
+
+  # Throws away uncommitted changes, untracked files and unpushed commits: back
+  # to `origin/<branch>` as last fetched. Doesn't touch the remote.
+  def discard(dir, branch)
+    run(dir, NO_AUTH, "reset", "--hard", "origin/#{branch}", what: "reset")
+    run(dir, NO_AUTH, "clean", "-fd", what: "clean")
   end
 
   # Stages and commits everything. Returns the new commit SHA, or nil when
@@ -81,6 +95,48 @@ module Git
     run(dir, NO_AUTH, "-c", "user.name=#{author_name}", "-c", "user.email=#{author_email}",
       "commit", "-m", message, what: "commit")
     run(dir, NO_AUTH, "rev-parse", "HEAD", what: "rev-parse")
+  end
+
+  # The commit's changes: [numstat, patch] (see CommitDiff). Fetches it first
+  # when the clone doesn't have it (e.g. it was re-cloned since).
+  def show(dir, sha, auth)
+    ensure_commit(dir, sha, auth)
+    [ run(dir, NO_AUTH, "show", "--format=", "--find-renames", "--numstat", "-z", sha, what: "show --numstat", strip: false),
+      run(dir, NO_AUTH, "show", "--format=", "--find-renames", "--patch", "--no-color", "--no-ext-diff", sha,
+        what: "show --patch", strip: false) ]
+  end
+
+  # Fetches the commit `sha` when the clone doesn't have it.
+  def ensure_commit(dir, sha, auth)
+    run(dir, NO_AUTH, "cat-file", "-e", "#{sha}^{commit}", what: "cat-file")
+  rescue Error
+    run(dir, auth, "fetch", "--no-tags", "origin", sha, what: "fetch #{sha}")
+  end
+
+  # The full SHA of a commit-ish, or nil when there's no such commit.
+  def resolve(dir, rev)
+    run(dir, NO_AUTH, "rev-parse", "--verify", "--quiet", "--end-of-options", "#{rev}^{commit}", what: "rev-parse")
+  rescue Error
+    nil
+  end
+
+  # The type of `<sha>:<path>` (tree, blob or commit for a submodule) and its
+  # size in bytes (nil for trees); nil when there's nothing there.
+  def object_info(dir, sha, path)
+    out = run(dir, NO_AUTH, "cat-file", "--batch-check=%(objecttype) %(objectsize)", what: "cat-file",
+      stdin: "#{sha}:#{path}\n")
+    type, size = out.split
+    [ type, (size.to_i if type == "blob") ] unless out.end_with?("missing") || type.nil?
+  end
+
+  # `git ls-tree --long` of the tree at `<sha>:<path>`, raw (-z).
+  def ls_tree(dir, sha, path)
+    run(dir, NO_AUTH, "ls-tree", "-z", "--long", "--end-of-options", "#{sha}:#{path}", what: "ls-tree", strip: false)
+  end
+
+  # A file's bytes at `<sha>:<path>`.
+  def blob(dir, sha, path)
+    run(dir, NO_AUTH, "cat-file", "blob", "#{sha}:#{path}", what: "cat-file", strip: false, binary: true)
   end
 
   # Pushes HEAD to `origin/<branch>`. If the branch moved meanwhile, rebases
@@ -95,17 +151,19 @@ module Git
     run(dir, auth, "rev-parse", "HEAD", what: "rev-parse")
   end
 
-  def run(dir, auth, *args, what:)
+  # `strip: false` keeps the output as is (patches end in significant whitespace).
+  # `stdin` is fed to git; `binary: true` returns the raw bytes.
+  def run(dir, auth, *args, what:, strip: true, stdin: "", binary: false)
     env = {
       "GIT_TERMINAL_PROMPT" => "0",
       "GIT_SSH_COMMAND" => "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     }.merge(auth.env)
     out, err, status = ActiveSupport::Dependencies.interlock.permit_concurrent_loads do
-      Open3.capture3(env, "git", *args, chdir: dir.to_s, stdin_data: "")
+      Open3.capture3(env, "git", *args, chdir: dir.to_s, stdin_data: stdin, binmode: binary)
     end
     raise Error, "git #{what} failed: #{err.strip}" unless status.success?
 
-    out.strip
+    strip ? out.strip : out
   rescue SystemCallError => e
     raise Error, "spawn git for #{what}: #{e.message}"
   end

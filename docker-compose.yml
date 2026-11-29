@@ -32,6 +32,21 @@ services:
       - ./docker/config.toml:/etc/pulse/config.toml:ro
       - home:/var/lib/pulse     # project clones (dev/pulse) and CLI state
     stop_grace_period: 30s      # let agent runs in progress be cancelled cleanly
+    # Agent runs, project commands and web terminals run in a bubblewrap sandbox
+    # inside the container ([sandbox] in config.toml). bubblewrap needs user
+    # namespaces, mounts and a fresh /proc, which Docker's default seccomp and
+    # AppArmor profiles and its masked /proc paths block, so those are relaxed.
+    # In exchange the container gets no capabilities and can't gain privileges;
+    # it still runs as the unprivileged `pulse` user (uid 1000).
+    # Ubuntu 24.04 hosts also need kernel.apparmor_restrict_unprivileged_userns=0.
+    # Check with: docker compose exec pulse bin/rails pulse:sandbox_check
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
 volumes:
   pgdata:

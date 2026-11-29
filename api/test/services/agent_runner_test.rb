@@ -104,6 +104,19 @@ class AgentRunnerTest < ActiveSupport::TestCase
     assert run.failed?
     assert_equal "partial output\n", run.result
     assert_match(/exited with exit status: 3: boom/, run.error)
+    assert_reverted "failed.txt"
+  end
+
+  test "a run whose push fails leaves no commit behind" do
+    head = sh(@url, "rev-parse", "dev")
+    File.write(File.join(@url, "hooks", "pre-receive"), "#!/bin/sh\necho rejected >&2\nexit 1\n")
+    FileUtils.chmod("+x", File.join(@url, "hooks", "pre-receive"))
+    run = run_task("write blocked.txt")
+    assert run.failed?
+    assert_match(/rejected/, run.error)
+    assert_reverted "blocked.txt"
+    assert_equal head, sh(@project.dir.to_s, "rev-parse", "HEAD"), "the unpushed commit is gone"
+    assert_equal head, sh(@url, "rev-parse", "dev")
   end
 
   test "cancels a running provider" do
@@ -113,6 +126,7 @@ class AgentRunnerTest < ActiveSupport::TestCase
     Pulse.running[run.id].set
     thread.join(10)
     assert run.reload.cancelled?
+    assert_reverted "sleeping.txt"
   end
 
   test "follow-up prompts include the chain of earlier runs, oldest first" do
@@ -182,5 +196,12 @@ class AgentRunnerTest < ActiveSupport::TestCase
       run = AgentRun.create!(user: @user, project: @project, prompt:, parent_run:, provider: "claude_code", status: "running")
       AgentRunner.new(run).run
       run.reload
+    end
+
+    # The clone is back to the remote's dev, without the run's file.
+    def assert_reverted(file)
+      dir = @project.dir.to_s
+      assert_not File.exist?(File.join(dir, file)), "#{file} was reverted"
+      assert_empty sh(dir, "status", "--porcelain")
     end
 end

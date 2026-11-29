@@ -43,9 +43,11 @@
 		integrations = [...integrations.filter((x) => x.source !== source), ...(i ? [i] : [])];
 	}
 
-	// Replaces (or with null removes) a connection; kept sorted by host.
+	// Replaces (or with null removes) a connection; kept sorted by name.
 	function updateHost(id: number, h: GitHost | null) {
-		hosts = [...hosts.filter((x) => x.id !== id), ...(h ? [h] : [])].sort((a, b) => a.host.localeCompare(b.host));
+		hosts = [...hosts.filter((x) => x.id !== id), ...(h ? [h] : [])].sort((a, b) =>
+			a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+		);
 	}
 
 	async function save(e: SubmitEvent) {
@@ -123,9 +125,9 @@
 	<section class="card connections">
 		<h2>Git hosts</h2>
 		<p class="muted">
-			Tokens for HTTPS repositories, with push access: github.com, gitlab.com and your own servers. Each
-			repository uses the token of the host it's on, so a token is never sent to another host. SSH URLs use the
-			server's keys instead.
+			Tokens for HTTPS repositories, with push access: github.com, gitlab.com and your own servers. Connect
+			several for the same host to use different accounts; each project picks one on its repository's host, so
+			a token is never sent to another host. SSH URLs use the server's keys instead.
 		</p>
 		<ul>
 			{#each hosts as h (h.id)}
@@ -134,7 +136,8 @@
 					connection={h}
 					connect={(body) => api.updateGitHost(h.id, body)}
 					disconnect={() => api.disconnectGitHost(h.id)}
-					disconnectWarning="Runs on repositories at {h.host} will fail to pull and push."
+					named
+					disconnectWarning="Projects still using it have to be linked to another git host first."
 					onchange={(c) => updateHost(h.id, c)}
 				/>
 			{:else}

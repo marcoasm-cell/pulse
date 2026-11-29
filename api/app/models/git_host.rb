@@ -1,13 +1,18 @@
 # A user's HTTPS credentials for a git host (github.com, gitlab.com or a
 # self-hosted GitHub, GitLab or Gitea), used to clone, pull and push the
-# repositories on that host. One connection per host.
+# repositories on that host. A user can connect several for the same host (e.g.
+# two accounts); each project picks the one it uses.
 class GitHost < ApplicationRecord
   belongs_to :user
+  has_many :projects
 
   validates :source, inclusion: { in: GitHosts::SOURCES }
+  # What it's shown as, e.g. when a project picks one.
+  validates :name, presence: true, length: { maximum: 100 }
+  validates :name, uniqueness: { scope: :user_id, case_sensitive: false }, if: -> { name.present? }
   validate :base_url_is_https, if: -> { base_url.present? }
   validate :base_url_required, if: -> { GitHosts::SOURCES.include?(source) }
-  validates :host, uniqueness: { scope: :user_id, message: "is already connected" }, if: -> { host.present? }
+  validate :host_unchanged_while_used, on: :update
 
   # `host[:port]`, kept in sync with base_url: what repository URLs are matched on.
   before_validation { self.host = origin&.delete_prefix("https://") }
@@ -19,6 +24,10 @@ class GitHost < ApplicationRecord
 
   def token=(value)
     self.token_encrypted = value && Pulse.cipher.encrypt(value)
+  end
+
+  def name=(value)
+    super(value&.strip)
   end
 
   # Hosts are case-insensitive: keep them lowercase.
@@ -47,7 +56,7 @@ class GitHost < ApplicationRecord
   end
 
   def as_json(*)
-    { id:, source:, base_url:, host:, account:, has_token: token_encrypted.present?, updated_at: }
+    { id:, name:, source:, base_url:, host:, account:, has_token: token_encrypted.present?, updated_at: }
   end
 
   private
@@ -58,6 +67,13 @@ class GitHost < ApplicationRecord
     # Repository URLs must be https:// (see ProjectsController#create), so the host's must be too.
     def base_url_is_https
       errors.add(:base_url, "must be an https URL") unless GitHosts.origin(base_url)
+    end
+
+    # Its projects' repositories are on this host.
+    def host_unchanged_while_used
+      return unless will_save_change_to_host? && projects.exists?
+
+      errors.add(:base_url, "can't move to another host while projects use this connection")
     end
 
     def base_url_required

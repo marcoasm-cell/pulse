@@ -1,6 +1,6 @@
 # The git hosts users connect in their settings for HTTPS repositories. Each
-# repository uses the connection whose host matches its URL, so a token is
-# never sent to another host.
+# project uses the one it's linked to, which must be on its repository's host,
+# so a token is never sent to another host.
 module GitHosts
   CLIENTS = {
     "github" => GitHosts::Github,
@@ -15,11 +15,40 @@ module GitHosts
     CLIENTS.fetch(git_host.source).new(git_host)
   end
 
-  # The credentials for an HTTPS repository URL from the user's connected hosts;
-  # none for SSH URLs (they use the server's keys) or when no host matches.
-  def auth_for(user, url)
-    origin = origin(url) or return Git::NO_AUTH
-    user.git_hosts.find_by(host: origin.delete_prefix("https://"))&.git_auth || Git::NO_AUTH
+  # The user's connections that can be used for a repository URL: those on its
+  # host. None for SSH URLs (they use the server's keys).
+  def for_url(user, url)
+    origin = origin(url) or return GitHost.none
+    user.git_hosts.where(host: origin.delete_prefix("https://")).order(:id)
+  end
+
+  # The public hosts whose kind is known without a connection.
+  PUBLIC = { "github.com" => "github", "gitlab.com" => "gitlab" }.freeze
+
+  # Where a commit is shown on the repository's website: for the project's git
+  # host, or github.com / gitlab.com (SSH URLs too). nil when unknown.
+  def commit_url(project, sha)
+    web = web_url(project.repo_url) or return
+    source = project.git_host&.source || PUBLIC[URI(web).host] or return
+    "#{web}#{source == "gitlab" ? "/-/commit/" : "/commit/"}#{sha}"
+  end
+
+  # `https://host[:port]/org/repo` of a repository URL, without credentials
+  # or `.git`: https://, ssh:// (the SSH port dropped) or `git@host:org/repo`.
+  def web_url(url)
+    url = url.to_s.strip
+    host, path = if (m = url.match(%r{\A(?:[^@/]+@)?([^:/]+):(?!//)(.+)\z}))
+      [ m[1], m[2] ]
+    else
+      uri = URI.parse(url)
+      return unless %w[https ssh].include?(uri.scheme) && uri.host.present?
+
+      [ uri.scheme == "https" && uri.port != 443 ? "#{uri.host}:#{uri.port}" : uri.host, uri.path ]
+    end
+    path = path.delete_prefix("/").delete_suffix("/").delete_suffix(".git")
+    "https://#{host.downcase}/#{path}" if path.present?
+  rescue URI::InvalidURIError
+    nil
   end
 
   # `https://host[:port]` of an HTTPS URL, nil for anything else.

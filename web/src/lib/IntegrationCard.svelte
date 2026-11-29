@@ -9,6 +9,7 @@
 		connect,
 		disconnect,
 		disconnectWarning,
+		named = false,
 		onchange
 	}: {
 		service: Service;
@@ -18,16 +19,23 @@
 		disconnect: () => Promise<void>;
 		// Shown in the confirmation before disconnecting.
 		disconnectWarning: string;
+		// Shows and edits the connection's own name (git hosts).
+		named?: boolean;
 		onchange: (c: C | null) => void;
 	} = $props();
 
 	let editing = $state(false);
-	let form = $state({ base_url: '', username: '', token: '' });
+	let form = $state({ name: '', base_url: '', username: '', token: '' });
 	let busy = $state(false);
 	let error = $state('');
 
 	function edit() {
-		form = { base_url: connection?.base_url ?? '', username: connection?.username ?? '', token: '' };
+		form = {
+			name: connection?.name ?? '',
+			base_url: connection?.base_url ?? '',
+			username: connection?.username ?? '',
+			token: ''
+		};
 		error = '';
 		editing = true;
 	}
@@ -38,6 +46,7 @@
 		error = '';
 		// An empty token keeps the saved one.
 		const body: ConnectionInput = {};
+		if (named) body.name = form.name;
 		if (service.baseUrl) body.base_url = form.base_url;
 		if (service.username) body.username = form.username;
 		if (form.token) body.token = form.token;
@@ -52,7 +61,8 @@
 	}
 
 	async function remove() {
-		if (!confirm(`Disconnect ${service.name}? ${disconnectWarning}`)) return;
+		const what = named && connection?.name ? connection.name : service.name;
+		if (!confirm(`Disconnect ${what}? ${disconnectWarning}`)) return;
 		busy = true;
 		try {
 			await disconnect();
@@ -69,10 +79,12 @@
 <li class="card-row">
 	<div class="row">
 		<div class="who">
-			<strong>{service.name}</strong>
+			<strong>{named && connection?.name ? connection.name : service.name}</strong>
 			{#if connection}
 				<span class="set">● connected{connection.account ? ` as ${connection.account}` : ''}</span>
-				{#if connection.host}<span class="muted host">{connection.host}</span>{/if}
+				{#if connection.host}
+					<span class="muted host">{named ? `${service.name} · ${connection.host}` : connection.host}</span>
+				{/if}
 			{:else}
 				<span class="unset">not connected</span>
 			{/if}
@@ -87,6 +99,9 @@
 
 	{#if editing}
 		<form class="fade-up" onsubmit={save}>
+			{#if named}
+				<label>Name <input bind:value={form.name} required maxlength="100" autocomplete="off" /></label>
+			{/if}
 			{#if service.baseUrl}
 				<label>
 					{service.baseUrl.label}

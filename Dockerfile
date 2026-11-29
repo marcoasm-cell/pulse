@@ -23,7 +23,7 @@ FROM docker.io/library/ruby:${RUBY_VERSION}-slim AS base
 WORKDIR /app/api
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
-        ca-certificates curl git openssh-client libjemalloc2 libpq5 libyaml-0-2 libffi8 && \
+        ca-certificates curl git openssh-client bubblewrap libjemalloc2 libpq5 libyaml-0-2 libffi8 && \
     ln -s /usr/lib/$(uname -m)-linux-gnu/libjemalloc.so.2 /usr/local/lib/libjemalloc.so && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 ENV RAILS_ENV=production \
