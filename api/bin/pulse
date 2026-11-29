@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
 # Starts pulse: applies pending migrations, then runs Puma, which serves the
-# API and the web app (the agent run dispatcher is not started automatically).
+# API and the web app and starts the dispatcher that runs the queued runs.
 require_relative "../lib/pulse/version"
 
 USAGE = "usage: pulse [--config PATH]".freeze

@@ -1,5 +1,5 @@
-# The cron job that picks up queued agent runs and starts them. Not started
-# automatically for now: call Dispatcher.start (or Dispatcher.dispatch) by hand.
+# The cron job that picks up queued runs and starts them. Started by Puma when
+# the server boots (config/puma.rb), unless `dispatch = false` under [scheduler].
 class Dispatcher
   class << self
     def start

@@ -25,6 +25,8 @@ allow_registration = true
 # """
 
 [scheduler]
+# Whether Pulse starts the queued runs; false leaves them queued.
+dispatch = true
 # How often to look for queued agent runs (cron with seconds: sec min hour day month weekday).
 dispatch_cron = "*/15 * * * * *"
 # Max agent runs in progress at once across all projects (always at most one per project).

@@ -32,7 +32,7 @@ module Pulse
     SandboxSettings = Data.define(:enabled, :bwrap, :paths, :homes_dir)
 
     attr_reader :path, :listen, :database_url, :encryption_key, :jwt_secret, :jwt_ttl_hours,
-      :allow_registration, :projects_dir, :dispatch_cron, :max_parallel_runs,
+      :allow_registration, :projects_dir, :dispatch, :dispatch_cron, :max_parallel_runs,
       :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions, :sandbox
 
     def self.current
@@ -68,6 +68,9 @@ module Pulse
       # relative to the config file. Defaults to `$HOME/dev/pulse`.
       @projects_dir = Pathname(data.fetch("projects_dir") { File.join(ENV.fetch("HOME", "/var/lib/pulse"), "dev", "pulse") })
         .expand_path(path ? File.dirname(path) : Dir.pwd)
+      # Whether the server starts the dispatcher, the job that picks up queued
+      # runs; off, runs stay queued.
+      @dispatch = scheduler.fetch("dispatch", true)
       # Cron spec (with seconds) for the job that picks up queued runs.
       @dispatch_cron = scheduler.fetch("dispatch_cron", "*/15 * * * * *")
       # Upper bound on runs in progress at once across all projects.
