@@ -327,6 +327,11 @@
 		list-style: none;
 		padding: 1rem;
 	}
+	@media (min-width: 1600px) {
+		.layout {
+			grid-template-columns: minmax(0, 1fr) 20rem;
+		}
+	}
 	@media (max-width: 760px) {
 		.layout {
 			grid-template-columns: minmax(0, 1fr);

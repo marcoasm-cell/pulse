@@ -167,7 +167,7 @@
 		</ul>
 	</section>
 
-	<section class="card panel wide">
+	<section class="card panel wide chart">
 		<header>
 			<h2>Runs finished per day</h2>
 			<span class="muted small">Last 14 days</span>
@@ -214,7 +214,7 @@
 	</section>
 
 	{#if admin}
-		<section class="card panel">
+		<section class="card panel users">
 			<header>
 				<h2>Users</h2>
 				<a href="/users">Manage →</a>
@@ -349,6 +349,24 @@
 		font-weight: 600;
 		background: var(--accent-bg);
 		color: var(--accent);
+	}
+
+	/* Ultra-wide: three columns. Dense flow lets Projects fill the first row
+	   next to the run lists, and the chart sit beside Users. */
+	@media (min-width: 1800px) {
+		.grid {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-auto-flow: dense;
+		}
+		.wide {
+			grid-column: auto;
+		}
+		.chart {
+			grid-column: span 2;
+		}
+		.grid:not(:has(.users)) .chart {
+			grid-column: 1 / -1;
+		}
 	}
 
 	@media (max-width: 760px) {

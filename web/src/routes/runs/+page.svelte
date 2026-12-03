@@ -117,6 +117,7 @@
 	{/each}
 </div>
 
+<div class="groups">
 {#each groups as g (g.project.id)}
 	<section class="card group fade-up">
 		<header>
@@ -145,6 +146,7 @@
 		{/if}
 	</div>
 {/each}
+</div>
 
 <style>
 	.new {
@@ -222,5 +224,17 @@
 	.empty {
 		padding: 2rem;
 		text-align: center;
+	}
+	/* Ultra-wide: project groups side by side. */
+	@media (min-width: 2200px) {
+		.groups {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 0 1rem;
+			align-items: start;
+		}
+		.groups > .empty {
+			grid-column: 1 / -1;
+		}
 	}
 </style>

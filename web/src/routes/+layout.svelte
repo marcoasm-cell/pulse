@@ -205,6 +205,24 @@
 		min-width: 0;
 	}
 
+	/* Wide and ultra-wide screens: let the content use the extra width
+	   instead of leaving a narrow column in the middle. */
+	@media (min-width: 1600px) {
+		.shell {
+			grid-template-columns: 16rem minmax(0, 1fr);
+		}
+		main {
+			max-width: 1520px;
+			padding: 2.5rem 2.5rem 3rem;
+		}
+	}
+	@media (min-width: 2200px) {
+		main {
+			max-width: 2200px;
+			padding-inline: 3rem;
+		}
+	}
+
 	@media (max-width: 760px) {
 		.shell {
 			grid-template-columns: minmax(0, 1fr);

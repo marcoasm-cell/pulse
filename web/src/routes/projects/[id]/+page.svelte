@@ -205,6 +205,8 @@
 	</div>
 {/if}
 
+<div class="split">
+<section>
 <h2>Tasks</h2>
 <div class="card tasks">
 	<NewTask projectId={id} oncreate={(t) => (tasks = [t, ...tasks])} />
@@ -225,7 +227,9 @@
 		</button>
 	{/if}
 </div>
+</section>
 
+<section>
 <h2>Members</h2>
 <div class="card members">
 	<ul>
@@ -253,6 +257,8 @@
 			<button class="primary" disabled={!assignee}>Assign</button>
 		</form>
 	{/if}
+</div>
+</section>
 </div>
 
 <h2>Runs</h2>
@@ -369,5 +375,14 @@
 	.empty {
 		list-style: none;
 		padding: 1rem;
+	}
+	/* Wide screens: tasks and members side by side. */
+	@media (min-width: 1600px) {
+		.split {
+			display: grid;
+			grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+			gap: 1rem;
+			align-items: start;
+		}
 	}
 </style>
