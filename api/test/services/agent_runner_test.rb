@@ -107,6 +107,25 @@ class AgentRunnerTest < ActiveSupport::TestCase
     assert_reverted "failed.txt"
   end
 
+  test "a provider that fails without a word on stderr is explained by its output" do
+    run = run_task("quiet-fail")
+    assert run.failed?
+    assert_equal "claude exited with exit status: 1: Invalid API key · Please run /login", run.error.sub(/\A\S*fake_provider/, "claude")
+  end
+
+  test "commits are authored by the git token's owner and committed by Pulse" do
+    run = run_task("write out.txt")
+    assert_equal "Pulse <pulse@test>|Pulse <pulse@test>", sh(@url, "log", "-1", "--format=%an <%ae>|%cn <%ce>", run.commit_sha)
+
+    git_host = GitHost.create!(user: @user, source: "github", name: "gh", token: "t", account: "ana",
+      author_name: "Ana Silva", author_email: "42+ana@users.noreply.github.com")
+    @project.update_column(:git_host_id, git_host.id) # a local repository, not on github.com
+    run = run_task("write two.txt")
+    assert run.completed?, run.error
+    assert_equal "Ana Silva <42+ana@users.noreply.github.com>|Pulse <pulse@test>",
+      sh(@url, "log", "-1", "--format=%an <%ae>|%cn <%ce>", run.commit_sha)
+  end
+
   test "a run whose push fails leaves no commit behind" do
     head = sh(@url, "rev-parse", "dev")
     File.write(File.join(@url, "hooks", "pre-receive"), "#!/bin/sh\necho rejected >&2\nexit 1\n")

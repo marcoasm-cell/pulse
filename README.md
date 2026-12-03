@@ -14,6 +14,7 @@ The web app is served on the same port as the API.
 |---|---|
 | `api/` | Rails 8.1 API (Ruby 4.0, PostgreSQL), packaging, Postman collection |
 | `web/` | Web app (SvelteKit SPA), served by the API from `web/build` |
+| `desktop/` | Desktop app (Tauri wrapping the web app; Windows, macOS, Linux) |
 | `mobile/` | Mobile app (planned: Capacitor wrapping the web app) |
 | `packages/` | Shared TS packages (planned: API client generated from OpenAPI) |
 | `.github/workflows/` | `api.yml`, `web.yml` (path-filtered CI), `release.yml` (packages on `v*` tags) |
@@ -69,6 +70,11 @@ All `/api` routes except auth need `Authorization: Bearer <token>`. Admins see e
 project; other users only see the projects they own or are assigned to, and those
 projects' agent runs. Only the owner or an admin can rename, re-clone or delete a project.
 
+The desktop and mobile apps call the API from their own origin (`tauri://localhost`,
+`http(s)://tauri.localhost`, `capacitor://localhost`, `http(s)://localhost`), which CORS
+always allows; add any other web origin to `cors_origins` in the config. No cookies are
+involved, so no credentials are allowed.
+
 | Method | Path | |
 |---|---|---|
 | POST | `/api/auth/register` | `{email, name, password}` → `{token, user}` |
@@ -88,6 +94,7 @@ projects' agent runs. Only the owner or an admin can rename, re-clone or delete 
 | GET/DELETE | `/api/projects/{id}` | DELETE removes the clone and its agent runs (refused while one is in progress) |
 | POST | `/api/projects/{id}/commands/{name}/run` | anyone who sees the project queues one of its commands → 201 with a run of `kind: "command"` (`command_name`, its command line in `prompt`, no provider). It runs like an agent run (one at a time per project, on the latest `dev`, in the sandbox) but with no token, its output and errors together in `result`, and everything it changed thrown away (ignored files are kept); it isn't reviewed, edited or continued |
 | POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only admins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
+| POST | `/api/projects/{id}/promote` | `{to, from?}` promotes a branch → 201 with a run of `kind: "promote"` (`source_branch`, `target_branch`, no provider): `to` is `staging` (from `dev`) or `main` (from `staging`, the default, or `dev`). Queued and run like any other run (one at a time per project); it brings `to` up to `from` on the remote: creates it if missing, fast-forwards it when it can, and otherwise pushes a merge commit (authored like run commits). Conflicts or a `to` that moves meanwhile fail without pushing anything. `result` says what happened, with the commits promoted. Anyone who sees the project promotes to `staging`; only the owner or an admin to `main` |
 | GET | `/api/projects/{id}/tree`, `/api/projects/{id}/file` | the repository, read-only, from git (never the working copy): `?path=&ref=`, `ref` a commit SHA (e.g. a run's) or empty for `dev` as last fetched. tree → `{sha, path, entries: [{name, path, type: "dir"\|"file"\|"symlink"\|"submodule", size}]}`; file → `{sha, path, type, size, binary, too_large, content}` (no content for binary files or over 1 MB; a symlink's is its target) |
 | POST | `/api/projects/{id}/clone` | retry a failed clone |
 | GET | `/api/projects/{id}/members` | users assigned to the project |
@@ -101,7 +108,7 @@ projects' agent runs. Only the owner or an admin can rename, re-clone or delete 
 | GET/POST | `/api/projects/{id}/tasks` | the project's Pulse tasks (`?status=`, comma-separated), by status then most recently updated; POST `{title, description?, status?, assignee_id?}` |
 | GET/PATCH/DELETE | `/api/tasks/{id}` | a Pulse task; PATCH `{title?, description?, status?, assignee_id?}` (anyone who sees the project); DELETE by its creator, the project's owner or an admin (its runs are kept) |
 | GET | `/api/projects/{id}/assignees` | who its tasks can be assigned to: the owner and the members |
-| GET | `/healthz` | DB check |
+| GET | `/healthz` | DB check: `{service: "pulse", status: "ok"\|"db_unavailable", version}`; the apps use it to check a server address |
 
 Git access: an HTTPS project is linked to one of its owner's git hosts (`git_host_id`;
 `/api/me/git_hosts`: github.com, gitlab.com and any number of self-hosted GitHub Enterprise,
@@ -173,6 +180,24 @@ make test       # rubocop, brakeman, bundler-audit, Rails tests, then svelte-che
 
 Tests use `api/test/pulse.toml` and the `pulse_test` database (override with
 `PULSE_DATABASE_URL`). The API serves `web/build` if it exists (`make web`).
+
+## Desktop app
+
+`desktop/` is a [Tauri 2](https://tauri.app) app: the web app from `web/build` in a native
+window (WebView2 on Windows). Pulse still runs on a server; at sign-in the app asks for the
+server's address (`pulse.company.com`, `192.168.1.50:8080`; without a scheme, IP addresses,
+`localhost` and LAN names get `http://`, others `https://`), checks it with `/healthz` and
+sends every request there. Links to other sites open in the system browser.
+
+Needs Rust and, on Linux, the WebKitGTK headers (see Tauri's prerequisites).
+
+```sh
+cd desktop && npm install
+npm run dev     # the web app's dev server in a window (CORS allows it in development)
+npm run build   # installers in src-tauri/target/release/bundle (NSIS .exe and .msi on Windows)
+```
+
+Windows installers are built on Windows (or a `windows-latest` CI runner), not from WSL.
 
 ## Build the installer
 

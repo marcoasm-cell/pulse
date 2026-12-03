@@ -3,8 +3,10 @@ class AgentRun < ApplicationRecord
   # An agent run sends `prompt` to a provider's CLI and commits what it changed;
   # a command run runs one of the project's commands (`command_name`, its
   # command line in `prompt`) and keeps nothing; a terminal run is a web
-  # terminal session (see TerminalSession), which keeps nothing either.
-  enum :kind, %w[agent command terminal].index_by(&:itself)
+  # terminal session (see TerminalSession), which keeps nothing either; a
+  # promote run merges `source_branch` into `target_branch` on the remote (see
+  # Git.promote).
+  enum :kind, %w[agent command terminal promote].index_by(&:itself)
 
   # Statuses a finished run can be reviewed from.
   REVIEWABLE = %w[completed failed].freeze

@@ -663,6 +663,35 @@
           }
         },
         {
+          "name": "Promote branch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"staging\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/promote",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "promote"
+              ]
+            },
+            "description": "`{to, from?}`: `to` is `staging` (from `dev`) or `main` (from `staging`, the default, or `dev`). 201 with a queued run of `kind: \"promote\"` that brings `to` up to `from` on the remote: creates it, fast-forwards it, or pushes a merge commit; conflicts fail without pushing. Only the owner or an admin promotes to main."
+          }
+        },
+        {
           "name": "Retry clone",
           "request": {
             "method": "POST",

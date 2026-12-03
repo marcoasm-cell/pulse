@@ -1,11 +1,13 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
+	import { dev } from '$app/env';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import Icon from '#lib/Icon.svelte';
 	import Logo from '#lib/Logo.svelte';
+	import { isApp, openExternal } from '#lib/backend.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import UserMenu from '#lib/UserMenu.svelte';
 	import type { LayoutProps } from './$types';
@@ -36,6 +38,19 @@
 		else if (session.user && !session.user.admin && active('/users')) goto('/');
 	});
 
+	$effect(() => {
+		if (isApp || !('serviceWorker' in navigator)) return;
+		navigator.serviceWorker.register('/service-worker.js', { type: dev ? 'module' : 'classic' });
+	});
+
+	// In the desktop app, links to other sites open in the system browser.
+	function onclick(e: MouseEvent) {
+		const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+		if (!a || e.defaultPrevented || a.origin === location.origin) return;
+		if (a.protocol !== 'http:' && a.protocol !== 'https:') return;
+		if (openExternal(a.href)) e.preventDefault();
+	}
+
 	// Only re-run when the token itself changes: refreshing the profile below
 	// replaces the session object but keeps the token.
 	const token = $derived(session.token);
@@ -53,6 +68,8 @@
 		return () => clearInterval(timer);
 	});
 </script>
+
+<svelte:document {onclick} />
 
 <svelte:head>
 	<link rel="icon" href={favicon} />

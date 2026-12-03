@@ -6,7 +6,7 @@ class GitTest < ActiveSupport::TestCase
     Dir.mktmpdir("pulse-git-test") do |tmp|
       url = create_remote(tmp)
       auth = Git::NO_AUTH
-      author = { author_name: "Pulse", author_email: "pulse@test" }
+      pulse = Git::Identity.new(name: "Pulse", email: "pulse@test")
 
       assert Git.remote_branch_exists?(tmp, url, "dev", auth)
       assert_not Git.remote_branch_exists?(tmp, url, "nope", auth)
@@ -22,7 +22,7 @@ class GitTest < ActiveSupport::TestCase
       assert_not File.exist?(File.join(work, "stray.txt"))
 
       # Nothing changed -> no commit.
-      assert_nil Git.commit_all(work, "feature: noop", **author)
+      assert_nil Git.commit_all(work, "feature: noop", committer: pulse)
 
       # Someone else pushes to dev meanwhile; our push must rebase and succeed.
       other = File.join(tmp, "other")
@@ -33,11 +33,16 @@ class GitTest < ActiveSupport::TestCase
       sh(other, "push", "origin", "dev")
 
       File.write(File.join(work, "feature.txt"), "ours\n")
-      assert Git.commit_all(work, "feature: add feature.txt\n\nPulse run #1", **author)
-      pushed = Git.push(work, "dev", auth)
+      assert Git.commit_all(work, "feature: add feature.txt\n\nPulse run #1", committer: pulse)
+      pushed = Git.push(work, "dev", auth, committer: pulse)
 
       assert_equal pushed, sh(url, "rev-parse", "dev")
-      assert_equal "feature: add feature.txt|Pulse", sh(url, "log", "-1", "--format=%s|%an", "dev")
+      assert_equal "feature: add feature.txt|Pulse <pulse@test>|Pulse <pulse@test>", sh(url, "log", "-1", "--format=%s|%an <%ae>|%cn <%ce>", "dev")
+
+      # Authored by someone else, still committed by Pulse.
+      File.write(File.join(work, "ana.txt"), "ana\n")
+      Git.commit_all(work, "feature: add ana.txt", committer: pulse, author: Git::Identity.new(name: "Ana", email: "ana@example.com"))
+      assert_equal "Ana <ana@example.com>|Pulse <pulse@test>", sh(work, "log", "-1", "--format=%an <%ae>|%cn <%ce>")
       assert_equal "theirs", sh(url, "show", "dev:other.txt")
       assert_equal sh(url, "rev-parse", "dev~2"), sh(url, "rev-parse", "main"), "main untouched"
     end

@@ -30,6 +30,11 @@ module Git
 
   NO_AUTH = Auth.new
 
+  # Who a commit is by: its author or committer.
+  Identity = Data.define(:name, :email) do
+    def env(role) = { "GIT_#{role}_NAME" => name, "GIT_#{role}_EMAIL" => email }
+  end
+
   module_function
 
   def remote_branch_exists?(cwd, url, branch, auth)
@@ -86,14 +91,15 @@ module Git
     run(dir, NO_AUTH, "clean", "-fd", what: "clean")
   end
 
-  # Stages and commits everything. Returns the new commit SHA, or nil when
-  # there was nothing to commit.
-  def commit_all(dir, message, author_name:, author_email:)
+  # Stages and commits everything, authored by `author` (the committer
+  # without one) and committed by `committer` (Identity). Returns the new
+  # commit SHA, or nil when there was nothing to commit.
+  def commit_all(dir, message, committer:, author: nil)
     run(dir, NO_AUTH, "add", "-A", what: "add")
     return if run(dir, NO_AUTH, "status", "--porcelain", what: "status").empty?
 
-    run(dir, NO_AUTH, "-c", "user.name=#{author_name}", "-c", "user.email=#{author_email}",
-      "commit", "-m", message, what: "commit")
+    env = (author || committer).env("AUTHOR").merge(committer.env("COMMITTER"))
+    run(dir, NO_AUTH, "commit", "-m", message, what: "commit", env:)
     run(dir, NO_AUTH, "rev-parse", "HEAD", what: "rev-parse")
   end
 
@@ -141,23 +147,107 @@ module Git
 
   # Pushes HEAD to `origin/<branch>`. If the branch moved meanwhile, rebases
   # onto it once and retries. Returns the pushed commit SHA.
-  def push(dir, branch, auth)
+  def push(dir, branch, auth, committer:)
     begin
       run(dir, auth, "push", "origin", "HEAD:#{branch}", what: "push")
     rescue Error
-      run(dir, auth, "pull", "--rebase", "origin", branch, what: "pull --rebase")
+      # The rebased commit keeps its author; `committer` commits it again.
+      run(dir, auth, "pull", "--rebase", "origin", branch, what: "pull --rebase", env: committer.env("COMMITTER"))
       run(dir, auth, "push", "origin", "HEAD:#{branch}", what: "push")
     end
     run(dir, auth, "rev-parse", "HEAD", what: "rev-parse")
   end
 
+  # What a promotion did to `branch`: `how` is created, up_to_date,
+  # fast_forward or merged; `before` is nil for created; `commits` the
+  # `git log --oneline` of what it brought in (the latest MAX_PROMOTED_COMMITS).
+  Promotion = Data.define(:branch, :how, :before, :after, :commits)
+  MAX_PROMOTED_COMMITS = 100
+
+  # Brings `origin/<to>` up to `origin/<from>`: creates `to` when origin has no
+  # such branch, fast-forwards it when it can, and otherwise merges `from` into
+  # it (a merge commit by `author`, committed by `committer`). Fails without
+  # pushing anything on conflicts, or when `to` moves meanwhile. Leaves HEAD
+  # detached: check the working branch out again afterwards (see checkout).
+  # Returns a Promotion.
+  def promote(dir, from, to, auth, message:, committer:, author: nil)
+    raise Error, "origin has no '#{from}' branch" unless remote_branch_exists?(dir, "origin", from, auth)
+
+    run(dir, auth, "fetch", "origin", "+refs/heads/#{from}:refs/remotes/origin/#{from}", what: "fetch #{from}")
+    source = resolve(dir, "refs/remotes/origin/#{from}")
+    unless remote_branch_exists?(dir, "origin", to, auth)
+      run(dir, auth, "push", "origin", "#{source}:refs/heads/#{to}", what: "push #{to}")
+      return Promotion.new(branch: to, how: "created", before: nil, after: source, commits: log(dir, nil, source))
+    end
+
+    run(dir, auth, "fetch", "origin", "+refs/heads/#{to}:refs/remotes/origin/#{to}", what: "fetch #{to}")
+    target = resolve(dir, "refs/remotes/origin/#{to}")
+    if ancestor?(dir, source, target)
+      return Promotion.new(branch: to, how: "up_to_date", before: target, after: target, commits: "")
+    end
+
+    how = if ancestor?(dir, target, source)
+      "fast_forward"
+    else
+      run(dir, NO_AUTH, "checkout", "--quiet", "--force", "--detach", target, what: "checkout #{to}")
+      merge(dir, from, to, source, message:, env: (author || committer).env("AUTHOR").merge(committer.env("COMMITTER")))
+      source = run(dir, NO_AUTH, "rev-parse", "HEAD", what: "rev-parse")
+      "merged"
+    end
+    # Not forced: rejected when someone pushed to `to` since it was fetched.
+    run(dir, auth, "push", "origin", "#{source}:refs/heads/#{to}", what: "push #{to}")
+    Promotion.new(branch: to, how:, before: target, after: source, commits: log(dir, target, source))
+  end
+
+  # Checks `origin/<branch>` out (as last fetched) as `branch`, whatever the
+  # working copy was on, and throws away what's left over.
+  def checkout(dir, branch)
+    run(dir, NO_AUTH, "checkout", "--quiet", "--force", "-B", branch, "origin/#{branch}", what: "checkout #{branch}")
+    discard(dir, branch)
+  end
+
+  # Merges `sha` (origin's `from`) into HEAD; on conflicts aborts the merge and
+  # fails naming the conflicting files.
+  def merge(dir, from, to, sha, message:, env:)
+    run(dir, NO_AUTH, "merge", "--no-ff", "--no-edit", "-m", message, sha, what: "merge #{from} into #{to}", env:)
+  rescue Error
+    files = begin
+      run(dir, NO_AUTH, "diff", "--name-only", "--diff-filter=U", what: "diff").split("\n")
+    rescue Error
+      []
+    end
+    begin
+      run(dir, NO_AUTH, "merge", "--abort", what: "merge --abort")
+    rescue Error
+      # Nothing to abort: the merge didn't start.
+    end
+    raise if files.empty?
+
+    raise Error, "merging #{from} into #{to} conflicts in #{files.first(20).join(", ")}" \
+      "#{" and #{files.size - 20} more files" if files.size > 20}; resolve it on #{from} and promote again"
+  end
+
+  # Whether `a` is an ancestor of (or the same commit as) `b`.
+  def ancestor?(dir, a, b)
+    run(dir, NO_AUTH, "merge-base", "--is-ancestor", a, b, what: "merge-base")
+    true
+  rescue Error
+    false
+  end
+
+  # `git log --oneline` of `from..to` (everything up to `to` without `from`).
+  def log(dir, from, to)
+    range = from ? "#{from}..#{to}" : to
+    run(dir, NO_AUTH, "log", "--oneline", "--no-decorate", "-n", MAX_PROMOTED_COMMITS.to_s, range, what: "log")
+  end
+
   # `strip: false` keeps the output as is (patches end in significant whitespace).
   # `stdin` is fed to git; `binary: true` returns the raw bytes.
-  def run(dir, auth, *args, what:, strip: true, stdin: "", binary: false)
+  def run(dir, auth, *args, what:, strip: true, stdin: "", binary: false, env: {})
     env = {
       "GIT_TERMINAL_PROMPT" => "0",
       "GIT_SSH_COMMAND" => "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-    }.merge(auth.env)
+    }.merge(auth.env, env)
     out, err, status = ActiveSupport::Dependencies.interlock.permit_concurrent_loads do
       Open3.capture3(env, "git", *args, chdir: dir.to_s, stdin_data: stdin, binmode: binary)
     end

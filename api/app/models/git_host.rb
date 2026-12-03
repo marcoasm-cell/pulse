@@ -55,6 +55,12 @@ class GitHost < ApplicationRecord
     Git::Auth.new(username: client_class::GIT_USERNAME || account, token:, url: "#{origin}/")
   end
 
+  # Who the commits of projects using it are authored by: the token's owner,
+  # nil when it isn't known (connected before it was looked up, or no email).
+  def commit_author
+    Git::Identity.new(name: author_name.presence || account, email: author_email) if author_email.present?
+  end
+
   def as_json(*)
     { id:, name:, source:, base_url:, host:, account:, has_token: token_encrypted.present?, updated_at: }
   end

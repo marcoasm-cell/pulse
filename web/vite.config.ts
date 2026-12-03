@@ -12,7 +12,10 @@ export default defineConfig({
 			},
 			// Plain SPA: build/ is embedded into the API binary, which serves index.html
 			// for every non-API path.
-			adapter: adapter({ fallback: 'index.html' })
+			adapter: adapter({ fallback: 'index.html' }),
+			// Registered by the root layout, only in the browser: the desktop and
+			// mobile apps bundle the files already.
+			serviceWorker: { register: false }
 		})
 	],
 	server: {

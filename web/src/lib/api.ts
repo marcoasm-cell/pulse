@@ -1,5 +1,7 @@
 // Typed wrapper around the pulse REST API. Shapes mirror api/src/models.
 
+import { apiUrl } from "./backend";
+
 export type ProjectStatus = "cloning" | "ready" | "failed";
 export type RunStatus =
   | "queued"
@@ -98,9 +100,12 @@ export interface AgentRun {
   parent_run_id: number | null;
   status: RunStatus;
   // An agent run sends the prompt to a provider; a command run runs one of the
-  // project's commands (command_name), its command line in prompt.
-  kind: "agent" | "command" | "terminal";
+  // project's commands (command_name), its command line in prompt; a promote
+  // run merges source_branch into target_branch on the remote.
+  kind: "agent" | "command" | "terminal" | "promote";
   command_name: string | null;
+  source_branch: string | null;
+  target_branch: string | null;
   prompt: string;
   result: string | null;
   error: string | null;
@@ -312,7 +317,7 @@ async function request<T>(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(apiUrl(`/api${path}`), {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -370,6 +375,9 @@ export const api = {
     request<{ run: AgentRun; ticket: string }>("POST", `/projects/${projectId}/terminal`),
   runCommand: (projectId: number, name: string) =>
     request<AgentRun>("POST", `/projects/${projectId}/commands/${encodeURIComponent(name)}/run`),
+  // Queues a promotion: dev → staging, staging (default) or dev → main.
+  promote: (projectId: number, to: "staging" | "main", from?: "dev" | "staging") =>
+    request<AgentRun>("POST", `/projects/${projectId}/promote`, { to, from }),
   retryClone: (id: number) => request<Project>("POST", `/projects/${id}/clone`),
   members: (projectId: number) =>
     request<ProjectMember[]>("GET", `/projects/${projectId}/members`),

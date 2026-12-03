@@ -13,6 +13,9 @@ jwt_ttl_hours = 168
 # Set to false once your users are registered.
 allow_registration = true
 
+# Web origins, besides the desktop and mobile apps (always allowed), that may call the API.
+# cors_origins = ["https://dashboard.company.com"]
+
 # Where project repositories are cloned, one folder per repository named after it.
 # Defaults to $HOME/dev/pulse of the user running pulse (/var/lib/pulse/dev/pulse
 # for the installed service).
@@ -33,6 +36,9 @@ dispatch_cron = "*/15 * * * * *"
 max_parallel_runs = 4
 run_timeout_minutes = 60
 
+# Pulse commits the runs' changes as this identity. They're authored by the owner
+# of the project's git token (their name and commit email on the git host, saved
+# when the host is connected or changed), or by this identity too without one.
 [git]
 author_name = "Pulse"
 author_email = "pulse@localhost"

@@ -1,0 +1,49 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "Pulse",
+	"version": "../package.json",
+	"identifier": "app.pulse.desktop",
+	"build": {
+		"frontendDist": "../../web/build",
+		"devUrl": "http://localhost:5173",
+		"beforeDevCommand": "npm --prefix ../web run dev",
+		"beforeBuildCommand": "npm --prefix ../web run build"
+	},
+	"app": {
+		"windows": [
+			{
+				"label": "main",
+				"title": "Pulse",
+				"width": 1280,
+				"height": 820,
+				"minWidth": 400,
+				"minHeight": 500,
+				"useHttpsScheme": false
+			}
+		],
+		"security": {
+			"csp": null
+		}
+	},
+	"bundle": {
+		"active": true,
+		"targets": "all",
+		"category": "DeveloperTool",
+		"shortDescription": "Pulse",
+		"icon": [
+			"icons/32x32.png",
+			"icons/128x128.png",
+			"icons/128x128@2x.png",
+			"icons/icon.icns",
+			"icons/icon.ico"
+		],
+		"windows": {
+			"nsis": {
+				"installMode": "currentUser"
+			},
+			"webviewInstallMode": {
+				"type": "downloadBootstrapper"
+			}
+		}
+	}
+}

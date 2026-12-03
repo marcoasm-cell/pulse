@@ -15,8 +15,8 @@
 	let error = $state('');
 
 	const pending = $derived(run.status === 'queued' || run.status === 'running');
-	// Command runs (one of the project's commands) and terminal sessions aren't
-	// reviewed or continued.
+	// Command runs (one of the project's commands), terminal sessions and
+	// promotions aren't reviewed or continued.
 	const isCommand = $derived(run.kind !== 'agent');
 	const reviewable = $derived(!isCommand && (run.status === 'completed' || run.status === 'failed'));
 
@@ -57,7 +57,13 @@
 			<span class="id">#{run.id}</span>
 			{#if isCommand}
 				<span class="text"
-					><code class="command">{run.kind === 'terminal' ? 'terminal session' : `$ ${run.command_name}`}</code></span
+					><code class="command"
+						>{run.kind === 'terminal'
+							? 'terminal session'
+							: run.kind === 'promote'
+								? `promote ${run.source_branch} → ${run.target_branch}`
+								: `$ ${run.command_name}`}</code
+					></span
 				>
 			{:else}
 				<span class="text">{firstLine(run.prompt)}</span>

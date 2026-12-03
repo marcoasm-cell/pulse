@@ -53,6 +53,27 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "connecting a git host saves who the token's owner commits as" do
+    # GitHub: the public email, else the account's noreply address.
+    fake("GET api.github.com/user" => [ 200, { login: "ana", id: 42, name: "Ana Silva", email: nil } ])
+    connect(source: "github", token: "t")
+    assert_equal [ "Ana Silva", "42+ana@users.noreply.github.com" ], GitHost.order(:id).last.values_at(:author_name, :author_email)
+
+    fake("GET api.github.com/user" => [ 200, { login: "ana", id: 42, name: nil, email: "ana@example.com" } ])
+    patch "/api/me/git_hosts/#{GitHost.order(:id).last.id}", params: { token: "" }, headers: auth(@token), as: :json
+    assert_equal Git::Identity.new(name: "ana", email: "ana@example.com"), GitHost.order(:id).last.commit_author
+
+    # GitLab: the commit email picked there, else the primary one.
+    fake("GET gitlab.com/api/v4/user" => [ 200, { username: "ana", name: "Ana", email: "ana@corp.com", commit_email: "1-ana@users.noreply.gitlab.com" } ])
+    connect(source: "gitlab", name: "gl", token: "t")
+    assert_equal Git::Identity.new(name: "Ana", email: "1-ana@users.noreply.gitlab.com"), GitHost.order(:id).last.commit_author
+
+    # Gitea without an email: no commit author, the configured one is used.
+    fake("GET git.example.com/api/v1/user" => [ 200, { login: "ana", full_name: "", email: "" } ])
+    connect(source: "gitea", name: "gt", base_url: "https://git.example.com", token: "t")
+    assert_nil GitHost.order(:id).last.commit_author
+  end
+
   test "bad tokens are not saved" do
     fake("GET gitlab.com/api/v4/user" => [ 401, { message: "401 Unauthorized" } ])
     connect(source: "gitlab", token: "nope")

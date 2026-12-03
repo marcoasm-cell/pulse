@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -33,12 +33,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_000004) do
     t.text "session_id"
     t.text "kind", default: "agent", null: false
     t.text "command_name"
+    t.text "source_branch"
+    t.text "target_branch"
     t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
     t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
     t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
     t.index ["user_id", "created_at"], name: "agent_runs_user_idx", order: { created_at: :desc }
     t.check_constraint "(kind = 'agent'::text) = (provider IS NOT NULL) AND (kind = 'command'::text) = (command_name IS NOT NULL)", name: "agent_runs_kind_fields_check"
-    t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text])", name: "agent_runs_kind_check"
+    t.check_constraint "(kind = 'promote'::text) = (source_branch IS NOT NULL) AND (kind = 'promote'::text) = (target_branch IS NOT NULL)", name: "agent_runs_promote_fields_check"
+    t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text, 'promote'::text])", name: "agent_runs_kind_check"
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "agent_runs_provider_check"
     t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
   end
@@ -53,6 +56,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_000004) do
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
     t.text "host", null: false
     t.text "name", null: false
+    t.text "author_name"
+    t.text "author_email"
     t.index "user_id, lower(name)", name: "git_hosts_user_name_key", unique: true
     t.index ["user_id", "host"], name: "git_hosts_user_host_idx"
     t.check_constraint "source = ANY (ARRAY['github'::text, 'gitlab'::text, 'gitea'::text])", name: "git_hosts_source_check"

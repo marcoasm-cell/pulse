@@ -1,6 +1,7 @@
 # Runs a run that has already been claimed (status `running`) and records the
 # outcome: an agent run's provider CLI, then commits and pushes what it changed;
 # a command run's command, keeping nothing. Both in the sandbox, on the latest `dev`.
+# A promote run merges one branch into another on the remote (see Git.promote).
 class AgentRunner
   # Keep at most this much of the provider's output in `agent_runs.result`.
   MAX_RESULT_BYTES = 64 * 1024
@@ -78,6 +79,18 @@ class AgentRunner
     ctx << "\n## New instructions\n#{run.prompt}"
   end
 
+  # What a promotion did, for the run's result: a line, then the commits.
+  def self.promotion_summary(promotion, from)
+    to, before, after = promotion.branch, promotion.before&.first(7), promotion.after.first(7)
+    line = case promotion.how
+    when "created" then "Created #{to} from #{from} at #{after}."
+    when "up_to_date" then "#{to} already has everything on #{from} (#{after}); nothing to promote."
+    when "fast_forward" then "Fast-forwarded #{to} to #{from}: #{before} → #{after}."
+    else "Merged #{from} into #{to}: #{before} → #{after}."
+    end
+    [ line, promotion.commits.presence ].compact.join("\n\n") + "\n"
+  end
+
   def self.commit_message(run)
     first_line = run.prompt.lines.map(&:strip).find(&:present?) || "run"
     summary = first_line.length > 60 ? "#{first_line[0, 60]}..." : first_line
@@ -151,6 +164,7 @@ class AgentRunner
       Git.sync(project.dir, branch, auth)
       # From here on the agent or command may change the working copy.
       @synced_branch = branch
+      return [ promote, nil ] if @run.promote?
       if @run.command?
         output = run_command
         # Whatever it changed (formatters, generated files) isn't kept; ignored
@@ -160,16 +174,40 @@ class AgentRunner
       end
       output = run_agent(@run.user.settings.token)
 
-      config = Pulse.settings
       commit_sha = begin
-        if Git.commit_all(project.dir, self.class.commit_message(@run),
-            author_name: config.git_author_name, author_email: config.git_author_email)
-          Git.push(project.dir, branch, auth)
+        if Git.commit_all(project.dir, self.class.commit_message(@run), committer:, author: project.commit_author)
+          Git.push(project.dir, branch, auth, committer:)
         end
       rescue Git::Error => e
         raise Failure.new(e.message, output:)
       end
       [ output, commit_sha ]
+    end
+
+    # Commits are authored by the owner of the git token, committed by Pulse ([git]).
+    def committer
+      config = Pulse.settings
+      Git::Identity.new(name: config.git_author_name, email: config.git_author_email)
+    end
+
+    # Brings the run's target branch up to its source branch on the remote
+    # (see Git.promote) and returns what it did, in words. The clone is back on
+    # `dev` afterwards, whatever happened.
+    def promote
+      project = @run.project
+      from, to = @run.source_branch, @run.target_branch
+      promotion = Git.promote(project.dir, from, to, project.git_auth, message: "Promote #{from} to #{to}\n\nPulse run ##{@run.id}",
+        committer:, author: project.commit_author)
+      Rails.logger.info("promoted: run_id=#{@run.id} #{from} -> #{to} (#{promotion.how}) #{promotion.after}")
+      self.class.promotion_summary(promotion, from)
+    rescue Git::Error => e
+      raise Failure, e.message
+    ensure
+      begin
+        Git.checkout(project.dir, Project::WORK_BRANCH)
+      rescue Git::Error => e
+        Rails.logger.warn("could not check dev out again: run_id=#{@run.id} error=#{e.message}")
+      end
     end
 
     # Resumes the parent run's conversation when possible, and falls back to
@@ -257,6 +295,9 @@ class AgentRunner
       return output if status.success?
 
       exit = status.exitstatus ? "exit status: #{status.exitstatus}" : "signal: #{status.termsig}"
+      # CLIs often say what went wrong on stdout (e.g. a bad token): without
+      # anything on stderr, the end of the output explains the failure.
+      errors = output.strip.lines.last(5).join.strip.last(500) if errors.blank? && !merge_output
       raise Failure.new("#{name} exited with #{exit}#{": #{errors}" if errors.present?}", output:)
     end
 

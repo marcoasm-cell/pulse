@@ -269,6 +269,7 @@ class ApiTest < ActionDispatch::IntegrationTest
   test "health and unknown api paths" do
     get "/healthz"
     assert_equal "ok", response.parsed_body["status"]
+    assert_equal "pulse", response.parsed_body["service"]
     get "/api/nope"
     assert_response :not_found
     assert_equal({ "error" => "not found" }, response.parsed_body)

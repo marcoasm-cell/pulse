@@ -15,6 +15,7 @@ require_relative "../lib/pulse/settings"
 require_relative "../lib/pulse/cipher"
 require_relative "../lib/pulse/version"
 require_relative "../lib/pulse/web_app"
+require_relative "../lib/pulse/cors"
 
 module Pulse
   def self.settings
@@ -45,5 +46,7 @@ module Pulse
 
     # The web app is built into web/build next to the API (also in the installed package).
     config.middleware.use Pulse::WebApp, File.expand_path("../../web/build", __dir__)
+    # Before everything else so preflight requests never reach the router.
+    config.middleware.insert_before 0, Pulse::Cors
   end
 end

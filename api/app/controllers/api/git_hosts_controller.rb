@@ -47,9 +47,13 @@ class Api::GitHostsController < Api::BaseController
 
       # A host of another kind can answer without saying who the token is for
       # (e.g. gitlab.com connected as GitHub): refuse it rather than save no account.
+      # Its commit identity is refreshed with it: what the projects' commits are authored by.
       begin
-        git_host.account = git_host.client.account.presence or
+        owner = git_host.client.owner
+        git_host.account = owner.account.presence or
           raise Trackers::Error, "it didn't say who the token belongs to; check it's a #{git_host.source} server"
+        git_host.author_name = owner.name
+        git_host.author_email = owner.email
       rescue Trackers::Error => e
         bad_request!("could not connect to #{git_host.host}: #{e.message}")
       end

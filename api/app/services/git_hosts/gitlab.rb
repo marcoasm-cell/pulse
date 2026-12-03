@@ -4,8 +4,12 @@ class GitHosts::Gitlab < GitHosts::Client
   # GitLab takes a personal access token with any username; this is the documented one.
   GIT_USERNAME = "oauth2".freeze
 
-  def account
-    get("/api/v4/user")["username"]
+  # The commit email the user picked in GitLab (possibly its private noreply
+  # one), else their primary email.
+  def owner
+    user = get("/api/v4/user")
+    Owner.new(account: user["username"], name: user["name"].presence || user["username"],
+      email: user["commit_email"].presence || user["email"].presence || user["public_email"].presence)
   end
 
   private

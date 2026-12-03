@@ -90,6 +90,32 @@
 		}
 	}
 
+	// Promotions anyone on the project can queue; main only for the owner or an admin.
+	type Promotion = { from: 'dev' | 'staging'; to: 'staging' | 'main' };
+	const promotions = $derived<Promotion[]>([
+		{ from: 'dev', to: 'staging' },
+		...(manages
+			? ([
+					{ from: 'staging', to: 'main' },
+					{ from: 'dev', to: 'main' }
+				] as Promotion[])
+			: [])
+	]);
+
+	async function promote({ from, to }: Promotion) {
+		if (to === 'main' && !confirm(`Merge ${from} into main and push it?`)) return;
+		commandBusy = `${from}:${to}`;
+		error = '';
+		try {
+			await api.promote(id, to, from);
+			await load();
+		} catch (err) {
+			error = message(err);
+		} finally {
+			commandBusy = '';
+		}
+	}
+
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		try {
@@ -163,6 +189,20 @@
 	<p class="muted commands-hint">
 		Add commands (tests, lint, build…) in <a href="/projects/{id}/edit">Edit</a> to run them from here.
 	</p>
+{/if}
+
+{#if project?.status === 'ready'}
+	<div class="commands" aria-label="Promote">
+		<span class="muted">Promote</span>
+		{#each promotions as p (`${p.from}:${p.to}`)}
+			<button
+				type="button"
+				title="Bring {p.to} up to {p.from} (fast-forward, or a merge commit)"
+				disabled={commandBusy !== ''}
+				onclick={() => promote(p)}><code>{p.from} → {p.to}</code></button
+			>
+		{/each}
+	</div>
 {/if}
 
 <h2>Tasks</h2>

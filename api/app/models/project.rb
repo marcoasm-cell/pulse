@@ -3,6 +3,13 @@ class Project < ApplicationRecord
   # (and pushed) when cloned.
   WORK_BRANCH = "dev".freeze
   BASE_BRANCH = "main".freeze
+  STAGING_BRANCH = "staging".freeze
+  # What each branch can be promoted from (see Git.promote), the
+  # first being the default: dev goes to staging, staging (or dev) to main.
+  PROMOTIONS = {
+    STAGING_BRANCH => [ WORK_BRANCH ],
+    BASE_BRANCH => [ STAGING_BRANCH, WORK_BRANCH ]
+  }.freeze
 
   # The project's commands (tests, lint, build...): what anyone on the project
   # can run, in the sandbox, without writing a command line themselves.
@@ -65,6 +72,12 @@ class Project < ApplicationRecord
   # host, whoever runs it. None without one (SSH URLs use the server's keys).
   def git_auth
     git_host&.git_auth || Git::NO_AUTH
+  end
+
+  # Who its runs' commits are authored by: the owner of its git host's token;
+  # nil (the configured [git] identity) without one.
+  def commit_author
+    git_host&.commit_author
   end
 
   private

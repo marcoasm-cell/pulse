@@ -5,6 +5,7 @@
 	import { Terminal } from '@xterm/xterm';
 	import { page } from '$app/state';
 	import { api, type Project } from '#lib/api.ts';
+	import { wsUrl } from '#lib/backend.ts';
 	import { message } from '#lib/format.ts';
 
 	const id = $derived(Number(page.params.id));
@@ -60,8 +61,7 @@
 		api.openTerminal(projectId).then(
 			({ ticket }) => {
 				if (disposed) return;
-				const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-				ws = new WebSocket(`${scheme}://${location.host}/api/terminal/${ticket}`);
+				ws = new WebSocket(wsUrl(`/api/terminal/${ticket}`));
 				ws.binaryType = 'arraybuffer';
 				ws.onopen = () => {
 					status = 'open';

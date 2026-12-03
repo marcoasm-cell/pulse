@@ -33,7 +33,8 @@ module Pulse
 
     attr_reader :path, :listen, :database_url, :encryption_key, :jwt_secret, :jwt_ttl_hours,
       :allow_registration, :projects_dir, :dispatch, :dispatch_cron, :max_parallel_runs,
-      :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions, :sandbox
+      :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions, :sandbox,
+      :cors_origins
 
     def self.current
       @current ||= load(ENV["PULSE_CONFIG"] || DEFAULT_PATHS.fetch(env))
@@ -86,6 +87,9 @@ module Pulse
       # Empty to send the prompts as they are.
       @agent_instructions = data.fetch("agent_instructions", DEFAULT_AGENT_INSTRUCTIONS).strip
       @sandbox = sandbox_settings(data.fetch("sandbox", {}), path)
+      # Other web origins allowed to call the API (CORS), besides the desktop and
+      # mobile apps, which always are.
+      @cors_origins = Array(data.fetch("cors_origins", []))
 
       raise ArgumentError, "jwt_secret must be at least 32 characters" if jwt_secret.length < 32
     end
