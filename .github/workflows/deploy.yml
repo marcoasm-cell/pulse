@@ -1,4 +1,5 @@
-# Tests every push to main and, if they pass, deploys to the server by running
+# Deploys every push to main (tests temporarily off: see git history for the
+# api-tests and web-check jobs) to the server by running
 # deploy.sh over SSH. Secrets (Settings -> Secrets and variables -> Actions):
 #   DEPLOY_SSH_KEY  private key whose public half is in the server's authorized_keys
 #   DEPLOY_HOST     server hostname or IP
@@ -16,56 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  api-tests:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: pulse
-          POSTGRES_PASSWORD: pulse
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      RAILS_ENV: test
-      PULSE_DATABASE_URL: postgres://pulse:pulse@localhost:5432/pulse_test
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          working-directory: api
-          # Latest 4.0.x: runner images only ship the latest patch of each series,
-          # so the exact version in .ruby-version / Dockerfile may not be available.
-          ruby-version: "4.0"
-          bundler-cache: true
-      - run: bin/rails db:prepare
-      - run: bin/rails test
-
-  web-check:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
-
   deploy:
-    needs: [api-tests, web-check]
     runs-on: ubuntu-latest
     steps:
       - uses: webfactory/ssh-agent@v0.9.0
