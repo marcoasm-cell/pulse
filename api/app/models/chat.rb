@@ -1,11 +1,16 @@
-# A conversation with the agent about a project, outside of runs: the agent
-# reads the project's clone (read-only) and answers; nothing is committed. Only
-# the user who started it sees it. See ChatResponder.
+# A conversation with the agent, outside of runs: about a project (the agent
+# reads its clone, read-only, and answers; nothing is committed) or a general
+# one, about no project (see #general?). Only the user who started it sees it.
+# See ChatResponder.
 class Chat < ApplicationRecord
   MAX_TITLE_LENGTH = 120
 
+  # Where a general chat's agent works: an empty folder of the user's, read-only
+  # (Sandbox only needs an `id` for its home and a `dir`).
+  Workspace = Data.define(:id, :dir)
+
   belongs_to :user
-  belongs_to :project
+  belongs_to :project, optional: true
   has_many :messages, -> { order(:id) }, class_name: "ChatMessage", dependent: :delete_all
 
   normalizes :title, with: ->(t) { t.to_s.strip }
@@ -13,15 +18,30 @@ class Chat < ApplicationRecord
   validates :title, presence: true, length: { maximum: MAX_TITLE_LENGTH }
   validates :provider, inclusion: { in: UserSettings::PROVIDERS }
 
-  # Its own chats, in the projects the user can still see.
+  # Its own chats: the general ones and those in the projects the user can still see.
   def self.visible_to(user)
-    where(user_id: user.id, project_id: Project.visible_to(user).select(:id))
+    mine = where(user_id: user.id)
+    mine.where(project_id: nil).or(mine.where(project_id: Project.visible_to(user).select(:id)))
   end
 
   # A title from the first line of the first message.
   def self.title_for(text)
     line = text.lines.map(&:strip).find(&:present?) || "Chat"
     line.length > MAX_TITLE_LENGTH ? "#{line[0, MAX_TITLE_LENGTH - 3]}..." : line
+  end
+
+  # Not about any project.
+  def general? = project_id.nil?
+
+  # What the agent works in: the project, or for a general chat the user's
+  # workspace (created when missing). Shared by the user's general chats, so
+  # their Claude Code sessions are kept in the same sandbox home.
+  def workspace
+    return project unless general?
+
+    space = Workspace.new(id: "chats-user-#{user_id}", dir: Sandbox.settings.homes_dir.join("chats-user-#{user_id}-workspace"))
+    FileUtils.mkdir_p(space.dir, mode: 0o700)
+    space
   end
 
   # The reply being written, if any.

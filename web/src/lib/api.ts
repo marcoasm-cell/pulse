@@ -322,10 +322,11 @@ export interface TasksResponse {
 
 // A conversation with the agent about a project, outside of runs: it reads the
 // project (read-only) and answers; nothing is committed. Only its user sees it.
+// A general chat (project_id null) is about no project.
 export interface Chat {
   id: number;
   user_id: number;
-  project_id: number;
+  project_id: number | null;
   title: string;
   provider: Provider;
   model: string | null;
@@ -522,7 +523,8 @@ export const api = {
     ),
   chat: (id: number) => request<Chat>("GET", `/chats/${id}`),
   // Starts a chat with its first message; the reply is written in the background.
-  createChat: (c: { project_id: number; message: string }) =>
+  // Without a project_id, a general chat.
+  createChat: (c: { project_id: number | null; message: string }) =>
     request<Chat>("POST", "/chats", c),
   sendChatMessage: (id: number, message: string) =>
     request<Chat>("POST", `/chats/${id}/messages`, { message }),

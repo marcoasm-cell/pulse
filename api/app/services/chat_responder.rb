@@ -1,7 +1,8 @@
 # Writes the agent's reply to a chat message: runs the user's provider CLI in
 # the project's sandbox, with the clone mounted read-only, on whatever the clone
-# has checked out (`dev`). Unlike a run it doesn't wait for the project's run
-# slot, sync or commit anything.
+# has checked out (`dev`), or for a general chat in the user's empty, read-only
+# chat workspace (see Chat#workspace). Unlike a run it doesn't wait for the
+# project's run slot, sync or commit anything.
 #
 # With Claude Code, each reply resumes the chat's conversation (forking it, so a
 # failed reply leaves the previous one to resume); otherwise, or when that
@@ -12,6 +13,13 @@ class ChatResponder
     You are chatting with a developer using Pulse about the project in the current folder: a clone of its git repository, on its `dev` branch.
     This is a conversation, not a run: answer questions, explain the code, discuss ideas and help plan work. Read the files you need to give accurate answers.
     Do not create, change or delete files, and do not commit, push or switch branches: the folder is read-only. When changes are needed, describe them; the developer can start a run in Pulse to make them.
+    Reply in the language the developer writes in, using Markdown.
+  TEXT
+
+  # The same, for a general chat (about no project).
+  GENERAL_INSTRUCTIONS = <<~TEXT.strip.freeze
+    You are chatting with a developer using Pulse. This is a general conversation, not about any of their projects and not a run: answer questions, explain concepts, discuss ideas and help plan work.
+    The current folder is empty and read-only: do not create, change or delete files. When code is needed, write it in your reply.
     Reply in the language the developer writes in, using Markdown.
   TEXT
 
@@ -44,12 +52,12 @@ class ChatResponder
     true
   end
 
-  # The first prompt of a conversation: the instructions, the project, the
-  # earlier messages when there are any (a conversation that can't be
-  # resumed), then the new message.
+  # The first prompt of a conversation: the instructions, the project (if
+  # any), the earlier messages when there are any (a conversation that can't
+  # be resumed), then the new message.
   def self.build_prompt(chat, message, history = [])
     project = chat.project
-    parts = [ INSTRUCTIONS, "Project: #{project.name} (#{project.repo_url})" ]
+    parts = project ? [ INSTRUCTIONS, "Project: #{project.name} (#{project.repo_url})" ] : [ GENERAL_INSTRUCTIONS ]
     if history.any?
       ctx = +"The conversation so far, oldest first:\n"
       history.each do |m|
@@ -73,7 +81,9 @@ class ChatResponder
 
   def run
     message = @chat.messages.user.where(id: ...@reply.id).last or raise AgentRunner::Failure, "no message to reply to"
-    @chat.project.ready? or raise AgentRunner::Failure, "project is #{@chat.project.status}; its repository isn't cloned"
+    if @chat.project && !@chat.project.ready?
+      raise AgentRunner::Failure, "project is #{@chat.project.status}; its repository isn't cloned"
+    end
 
     output = reply_to(message)
     @reply.finish!("completed", content: output.strip)
@@ -130,13 +140,13 @@ class ChatResponder
       run_process(argv, name: provider.command, env:)
     end
 
-    # Runs `argv` in the project's sandbox, with the clone read-only, and
+    # Runs `argv` in the chat's sandbox (see Chat#workspace), read-only, and
     # returns its output; raises AgentRunner::Failure (Cancelled) when it
     # fails, times out or is cancelled.
     def run_process(argv, name:, env:)
       out_r, out_w = IO.pipe
       err_r, err_w = IO.pipe
-      env, argv, chdir = Sandbox.command(@chat.project, argv, env:, read_only: true)
+      env, argv, chdir = Sandbox.command(@chat.workspace, argv, env:, read_only: true)
       pid = begin
         Process.spawn(env, *argv, chdir:, pgroup: true, in: File::NULL, out: out_w, err: err_w)
       rescue SystemCallError => e

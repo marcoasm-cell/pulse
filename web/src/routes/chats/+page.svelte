@@ -9,8 +9,12 @@
 	let projects = $state<Project[]>([]);
 	let loaded = $state(false);
 	let error = $state('');
-	// A project page's "Chat" links here with the project.
-	let form = $state({ project_id: Number(page.url.searchParams.get('project')) || 0, message: '' });
+	// A project page's "Chat" links here with the project; otherwise a general
+	// chat (project_id null), about no project.
+	let form = $state<{ project_id: number | null; message: string }>({
+		project_id: Number(page.url.searchParams.get('project')) || null,
+		message: ''
+	});
 	let busy = $state(false);
 
 	async function load() {
@@ -28,9 +32,10 @@
 
 	const ready = $derived(projects.filter((p) => p.status === 'ready'));
 	$effect(() => {
-		if (!ready.some((p) => p.id === form.project_id) && ready.length) form.project_id = ready[0].id;
+		if (loaded && form.project_id !== null && !ready.some((p) => p.id === form.project_id)) form.project_id = null;
 	});
-	const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
+	const projectName = (id: number | null) =>
+		id === null ? 'General' : (projects.find((p) => p.id === id)?.name ?? `#${id}`);
 
 	async function start(e: SubmitEvent) {
 		e.preventDefault();
@@ -59,7 +64,7 @@
 		<h1>Chat</h1>
 		<p class="muted">
 			Talk to the agent about a project without starting a run: it reads the code and answers, and
-			changes nothing.
+			changes nothing. Or pick “General” to talk about anything else.
 		</p>
 	</div>
 </div>
@@ -69,7 +74,8 @@
 <form class="card new" onsubmit={start}>
 	<label>
 		Project
-		<select bind:value={form.project_id} required disabled={!ready.length}>
+		<select bind:value={form.project_id}>
+			<option value={null}>General (no project)</option>
 			{#each ready as p (p.id)}
 				<option value={p.id}>{p.name}</option>
 			{/each}
@@ -84,8 +90,7 @@
 		{onkeydown}
 	></textarea>
 	<div class="buttons">
-		{#if loaded && !ready.length}<span class="muted small">No cloned project to chat about.</span>{/if}
-		<button class="primary" disabled={busy || !ready.length || !form.message.trim()}>
+		<button class="primary" disabled={busy || !form.message.trim()}>
 			<Icon name="chat" size={16} /> Start chat
 		</button>
 	</div>
@@ -136,9 +141,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35rem;
-	}
-	.small {
-		font-size: 0.8rem;
 	}
 	h2 {
 		margin-bottom: 0.75rem;
