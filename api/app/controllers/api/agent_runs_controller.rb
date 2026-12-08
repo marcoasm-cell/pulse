@@ -1,11 +1,17 @@
 class Api::AgentRunsController < Api::BaseController
-  # GET ?project_id=&task_id=&status=&exclude_status=&limit=; statuses are comma-separated.
+  # GET ?project_id=&task_id=&status=&exclude_status=&open=&limit=; statuses are
+  # comma-separated. With open=true, only runs that still need attention: queued
+  # or running ones, and agent runs waiting for review. Finished command,
+  # terminal and promote runs aren't reviewed, so they'd otherwise never leave.
   def index
     runs = current_runs.order(created_at: :desc).limit((params[:limit] || 50).to_i.clamp(1, 500))
     runs = runs.where(project_id: params[:project_id]) if params[:project_id].present?
     runs = runs.where(task_id: params[:task_id]) if params[:task_id].present?
     runs = runs.where(status: params[:status].to_s.split(",")) if params[:status].present?
     runs = runs.where.not(status: params[:exclude_status].to_s.split(",")) if params[:exclude_status].present?
+    if ActiveModel::Type::Boolean.new.cast(params[:open])
+      runs = runs.where(status: %w[queued running]).or(runs.agent.where(status: AgentRun::REVIEWABLE))
+    end
     render json: runs
   end
 

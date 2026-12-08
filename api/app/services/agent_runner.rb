@@ -111,6 +111,17 @@ class AgentRunner
     "[output truncated]\n" + output.byteslice(-max, max).scrub("")
   end
 
+  # The environment variable that gives `provider`'s CLI the user's token.
+  def self.token_env(provider, token)
+    return {} unless token
+
+    var = if provider == "gemini" then "GEMINI_API_KEY"
+    elsif token.start_with?("sk-ant-oat") then "CLAUDE_CODE_OAUTH_TOKEN"
+    else "ANTHROPIC_API_KEY"
+    end
+    { var => token }
+  end
+
   def initialize(run)
     @run = run
     @cancel = Concurrent::Event.new
@@ -317,13 +328,5 @@ class AgentRunner
       end
     end
 
-    def token_env(token)
-      return {} unless token
-
-      var = if @run.provider == "gemini" then "GEMINI_API_KEY"
-      elsif token.start_with?("sk-ant-oat") then "CLAUDE_CODE_OAUTH_TOKEN"
-      else "ANTHROPIC_API_KEY"
-      end
-      { var => token }
-    end
+    def token_env(token) = self.class.token_env(@run.provider, token)
 end

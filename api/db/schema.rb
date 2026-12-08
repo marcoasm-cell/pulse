@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -44,6 +44,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000001) do
     t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text, 'promote'::text])", name: "agent_runs_kind_check"
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "agent_runs_provider_check"
     t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
+  end
+
+  create_table "chat_messages", force: :cascade do |t|
+    t.bigint "chat_id", null: false
+    t.text "role", null: false
+    t.text "content", default: "", null: false
+    t.text "status", default: "completed", null: false
+    t.text "error"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "finished_at"
+    t.index ["chat_id", "id"], name: "chat_messages_chat_idx"
+    t.index ["chat_id"], name: "chat_messages_one_pending", unique: true, where: "(status = 'pending'::text)"
+    t.check_constraint "role = ANY (ARRAY['user'::text, 'assistant'::text])", name: "chat_messages_role_check"
+    t.check_constraint "status = ANY (ARRAY['pending'::text, 'completed'::text, 'failed'::text, 'cancelled'::text])", name: "chat_messages_status_check"
+  end
+
+  create_table "chats", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "project_id", null: false
+    t.text "title", null: false
+    t.text "provider", null: false
+    t.text "model"
+    t.text "session_id"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.index ["project_id"], name: "chats_project_idx"
+    t.index ["user_id", "updated_at"], name: "chats_user_idx", order: { updated_at: :desc }
+    t.check_constraint "length(btrim(title)) > 0", name: "chats_title_check"
+    t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "chats_provider_check"
   end
 
   create_table "git_hosts", force: :cascade do |t|
@@ -171,6 +200,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000001) do
   add_foreign_key "agent_runs", "projects", name: "agent_runs_project_id_fkey", on_delete: :cascade
   add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify
   add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
+  add_foreign_key "chat_messages", "chats", name: "chat_messages_chat_id_fkey", on_delete: :cascade
+  add_foreign_key "chats", "projects", name: "chats_project_id_fkey", on_delete: :cascade
+  add_foreign_key "chats", "users", name: "chats_user_id_fkey", on_delete: :cascade
   add_foreign_key "git_hosts", "users", name: "git_hosts_user_id_fkey", on_delete: :cascade
   add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "projects", name: "live_apps_project_id_fkey", on_delete: :cascade

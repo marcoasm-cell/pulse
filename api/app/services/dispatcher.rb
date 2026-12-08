@@ -20,7 +20,7 @@ class Dispatcher
       Rails.logger.info("run dispatcher scheduled: #{spec}")
     end
 
-    # Stops dispatching and kills the runs in progress; they are marked failed on
+    # Stops dispatching and kills the runs (and chat replies) in progress; they are marked failed on
     # the next start if they can't record their outcome in time.
     def stop
       @scheduler&.shutdown

@@ -43,6 +43,11 @@ Rails.application.routes.draw do
 
     resources :tasks, only: %i[index show update destroy]
 
+    resources :chats, only: %i[index show create update destroy] do
+      post "messages", on: :member, action: :message
+      post "cancel", on: :member
+    end
+
     # The web terminal's WebSocket; the ticket comes from POST /api/projects/:id/terminal.
     get "terminal/:ticket" => TerminalSocket.new, format: false
 

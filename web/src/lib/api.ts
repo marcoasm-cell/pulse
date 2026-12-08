@@ -320,6 +320,37 @@ export interface TasksResponse {
   errors: { source: TrackerSource; error: string }[];
 }
 
+// A conversation with the agent about a project, outside of runs: it reads the
+// project (read-only) and answers; nothing is committed. Only its user sees it.
+export interface Chat {
+  id: number;
+  user_id: number;
+  project_id: number;
+  title: string;
+  provider: Provider;
+  model: string | null;
+  session_id: string | null;
+  // Whether the agent is writing a reply.
+  replying: boolean;
+  created_at: string;
+  updated_at: string;
+  // Only from api.chat and the calls that send a message.
+  messages?: ChatMessage[];
+}
+
+export interface ChatMessage {
+  id: number;
+  chat_id: number;
+  role: "user" | "assistant";
+  // Markdown, from the agent.
+  content: string;
+  // An assistant message is pending while the agent writes it.
+  status: "pending" | "completed" | "failed" | "cancelled";
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface AuthResponse {
   token: string;
   user: User;
@@ -459,6 +490,8 @@ export const api = {
       task_id?: number;
       status?: string;
       exclude_status?: string;
+      // Only queued or running runs and agent runs waiting for review.
+      open?: boolean;
       limit?: number;
     } = {},
   ) => {
@@ -481,6 +514,22 @@ export const api = {
     request<AgentRun>("POST", `/agent_runs/${id}/cancel`),
   reviewRun: (id: number, status: "reviewed" | "rejected") =>
     request<AgentRun>("POST", `/agent_runs/${id}/review`, { status }),
+
+  chats: (projectId?: number) =>
+    request<Chat[]>(
+      "GET",
+      `/chats${projectId ? `?${new URLSearchParams({ project_id: String(projectId) })}` : ""}`,
+    ),
+  chat: (id: number) => request<Chat>("GET", `/chats/${id}`),
+  // Starts a chat with its first message; the reply is written in the background.
+  createChat: (c: { project_id: number; message: string }) =>
+    request<Chat>("POST", "/chats", c),
+  sendChatMessage: (id: number, message: string) =>
+    request<Chat>("POST", `/chats/${id}/messages`, { message }),
+  cancelChat: (id: number) => request<Chat>("POST", `/chats/${id}/cancel`),
+  renameChat: (id: number, title: string) =>
+    request<Chat>("PATCH", `/chats/${id}`, { title }),
+  deleteChat: (id: number) => request<void>("DELETE", `/chats/${id}`),
 
   integrations: () => request<Integration[]>("GET", "/me/integrations"),
   // Checks the credentials before saving; the token is required the first time.

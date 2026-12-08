@@ -13,15 +13,20 @@
 	let loaded = $state(false);
 	let error = $state('');
 	let filter = $state<Filter>('all');
-	// "Run" on the Tasks page links here with the task as the prompt.
-	let form = $state({ project_id: 0, prompt: page.url.searchParams.get('prompt') ?? '' });
+	// "Run" on the Tasks page links here with the task as the prompt; a chat's
+	// "Run instead" with its project too.
+	let form = $state({
+		project_id: Number(page.url.searchParams.get('project')) || 0,
+		prompt: page.url.searchParams.get('prompt') ?? ''
+	});
 	let busy = $state(false);
 
 	async function load() {
 		try {
 			[runs, projects] = await Promise.all([
-				// Reviewed and rejected runs are done with; they only show on the project page.
-				api.runs({ exclude_status: 'reviewed,rejected', limit: 500 }),
+				// Reviewed and rejected runs are done with, and finished command, terminal
+				// and promote runs aren't reviewed; they only show on the project page.
+				api.runs({ open: true, limit: 500 }),
 				api.projects()
 			]);
 			loaded = true;
