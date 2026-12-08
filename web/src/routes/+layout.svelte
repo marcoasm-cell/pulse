@@ -18,6 +18,7 @@
 		{ href: '/', label: 'Dashboard', icon: 'dashboard' },
 		{ href: '/tasks', label: 'Tasks', icon: 'tasks' },
 		{ href: '/runs', label: 'Runs', icon: 'runs' },
+		{ href: '/chats', label: 'Chat', icon: 'chat' },
 		{ href: '/projects', label: 'Projects', icon: 'projects' },
 		{ href: '/users', label: 'Users', icon: 'users', admin: true }
 	] as const;

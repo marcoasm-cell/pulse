@@ -156,6 +156,7 @@
 	</div>
 	<div class="head-actions">
 		{#if project?.status === 'ready'}
+			<a class="button" href="/chats?project={id}"><Icon name="chat" size={16} /> Chat</a>
 			<a class="button" href="/projects/{id}/files"><Icon name="file" size={16} /> Files</a>
 			<a class="button" href="/projects/{id}/terminal"><Icon name="terminal" size={16} /> Terminal</a>
 		{/if}

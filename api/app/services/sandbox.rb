@@ -49,8 +49,9 @@ module Sandbox
   # `interactive` keeps the terminal it's given (a web terminal's PTY): bwrap
   # otherwise starts a new session, so the sandbox can't type into Pulse's
   # terminal, which with a PTY of its own is only its own. `workdir` is the
-  # folder mounted at /workspace, the clone unless given.
-  def command(project, argv, env: {}, interactive: false, workdir: project.dir)
+  # folder mounted at /workspace, the clone unless given; `read_only` mounts it
+  # read-only (chats, which only read the project).
+  def command(project, argv, env: {}, interactive: false, workdir: project.dir, read_only: false)
     return [ env, argv, workdir.to_s ] unless enabled?
 
     home = home_for(project)
@@ -75,8 +76,8 @@ module Sandbox
       *settings.paths.select { |p| File.exist?(p) }.flat_map { |p| [ "--ro-bind", p, p ] },
       "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
       "--bind", home.to_s, HOME,
-      "--bind", workdir.to_s, WORKDIR,
-      *git_dir_read_only(workdir),
+      (read_only ? "--ro-bind" : "--bind"), workdir.to_s, WORKDIR,
+      *(git_dir_read_only(workdir) unless read_only),
       "--chdir", WORKDIR,
       "--", *argv
     ]

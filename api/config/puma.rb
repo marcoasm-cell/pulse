@@ -17,6 +17,8 @@ pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
 
 # Live apps: whatever a previous process ran is gone; this one's stop with it.
 after_booted { Rails.application.executor.wrap { LiveApps.reset! } }
+# Chat replies a previous process was writing are gone too.
+after_booted { Rails.application.executor.wrap { ChatMessage.fail_orphaned } }
 after_stopped { LiveApps.stop_all }
 
 if Pulse::Settings.current.dispatch

@@ -1,0 +1,92 @@
+# Chats with the agent about a project, outside of runs (see Chat). Each user
+# only sees their own, in the projects they can still see.
+class Api::ChatsController < Api::BaseController
+  MAX_MESSAGE_LENGTH = 100_000
+
+  # GET ?project_id=&limit= → the chats, most recently active first, without messages.
+  def index
+    chats = current_chats.order(updated_at: :desc).limit((params[:limit] || 100).to_i.clamp(1, 500))
+    chats = chats.where(project_id: params[:project_id]) if params[:project_id].present?
+    render json: chats
+  end
+
+  # The chat with its messages.
+  def show
+    render json: chat_json(current_chats.find(params[:id]))
+  end
+
+  # POST {project_id, message, provider?, model?}: starts a chat with its first
+  # message; the reply is written in the background (pending until then).
+  def create
+    text = message_param
+    project = current_projects.find_by(id: params.require(:project_id)) or bad_request!("project not found")
+    conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
+
+    # Provider and model default to the user's settings (the model only for
+    # their preferred provider), as for runs.
+    settings = UserSettings.find(current_user_id)
+    provider = params[:provider] || settings.provider
+    bad_request!("provider must be one of: #{UserSettings::PROVIDERS.join(", ")}") unless UserSettings::PROVIDERS.include?(provider)
+    model = string_param(:model).presence || (settings.model if provider == settings.provider)
+
+    chat = Chat.create!(user_id: current_user_id, project:, title: Chat.title_for(text), provider:, model:)
+    chat.ask!(text)
+    render json: chat_json(chat.reload), status: :created
+  end
+
+  # PATCH {title}
+  def update
+    chat = current_chats.find(params[:id])
+    chat.title = string_param(:title) if params.key?(:title)
+    bad_request!(chat.errors.full_messages.to_sentence) unless chat.valid?
+    chat.save!
+    render json: chat
+  end
+
+  # POST {message}: the next message; 409 while the agent is still replying.
+  def message
+    text = message_param
+    chat = current_chats.find(params[:id])
+    conflict!("the agent is still replying; wait or stop it first") if chat.pending_reply
+    conflict!("project is #{chat.project.status}; its repository isn't cloned") unless chat.project.ready?
+
+    begin
+      chat.ask!(text)
+    rescue ActiveRecord::RecordNotUnique
+      conflict!("the agent is still replying; wait or stop it first")
+    end
+    render json: chat_json(chat.reload), status: :created
+  end
+
+  # Stops the reply being written.
+  def cancel
+    chat = current_chats.find(params[:id])
+    reply = chat.pending_reply or conflict!("the agent isn't replying")
+    # Not being written in this process (it restarted): just mark it.
+    reply.finish!("cancelled") unless ChatResponder.cancel(reply)
+    render json: chat_json(chat.reload), status: :accepted
+  end
+
+  def destroy
+    chat = current_chats.find(params[:id])
+    conflict!("the agent is still replying; stop it first") if chat.pending_reply
+    chat.destroy!
+    head :no_content
+  end
+
+  private
+    def current_chats
+      Chat.visible_to(current_user)
+    end
+
+    def chat_json(chat)
+      chat.as_json(messages: true)
+    end
+
+    def message_param
+      text = params.require(:message).to_s.strip
+      bad_request!("message is required") if text.empty?
+      bad_request!("message can be at most #{MAX_MESSAGE_LENGTH} characters") if text.length > MAX_MESSAGE_LENGTH
+      text
+    end
+end
