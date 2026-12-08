@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, type Project, type ProjectCommand, type TrackerSource } from '#lib/api.ts';
+	import { api, type DatabaseEngine, type Project, type ProjectCommand, type TrackerSource } from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
 	import CommandsEditor from '#lib/CommandsEditor.svelte';
 	import GitHostField from '#lib/GitHostField.svelte';
@@ -18,6 +18,17 @@
 	let trackerId = $state('');
 	let gitHostId = $state<number | null>(null);
 	let commands = $state<ProjectCommand[]>([]);
+	let databases = $state<DatabaseEngine[]>([]);
+	let liveSetup = $state('');
+	let liveStart = $state('');
+	const engines: { id: DatabaseEngine; name: string; vars: string }[] = [
+		{ id: 'postgres', name: 'PostgreSQL', vars: 'POSTGRES_URL, PGHOST, PGPORT…' },
+		{ id: 'mysql', name: 'MySQL', vars: 'MYSQL_URL, MYSQL_HOST, MYSQL_TCP_PORT…' }
+	];
+
+	function toggleDatabase(id: DatabaseEngine, on: boolean) {
+		databases = on ? [...databases, id] : databases.filter((d) => d !== id);
+	}
 	// Only the owner's own connections can be picked, so only they see the field.
 	const ownsProject = $derived(project?.user_id === session.user?.id);
 	let busy = $state(false);
@@ -32,6 +43,9 @@
 				trackerId = p.task_tracker_id ?? '';
 				gitHostId = p.git_host_id;
 				commands = p.commands.map((c) => ({ ...c }));
+				databases = [...p.databases];
+				liveSetup = p.live_setup ?? '';
+				liveStart = p.live_start ?? '';
 			},
 			(err) => (error = message(err))
 		);
@@ -46,6 +60,9 @@
 				name,
 				...(ownsProject && { git_host_id: gitHostId }),
 				commands,
+				databases,
+				live_setup: liveSetup,
+				live_start: liveStart,
 				task_tracker: tracker || null,
 				task_tracker_id: tracker ? trackerId : null
 			});
@@ -81,6 +98,38 @@
 		{#if ownsProject}<GitHostField repoUrl={project.repo_url} bind:value={gitHostId} />{/if}
 		<TaskTrackerFields bind:tracker bind:trackerId saved={project} />
 		<CommandsEditor bind:commands />
+		<fieldset>
+			<legend>Temporary databases</legend>
+			<p class="muted hint">
+				Started empty for every run, command, terminal and the live app, in its sandbox, and thrown away
+				when it ends. The first one checked is also <code>DATABASE_URL</code>; their user can create more
+				databases (e.g. for tests).
+			</p>
+			{#each engines as e (e.id)}
+				<label class="check">
+					<input
+						type="checkbox"
+						checked={databases.includes(e.id)}
+						onchange={(ev) => toggleDatabase(e.id, ev.currentTarget.checked)}
+					/>
+					{e.name} <span class="muted">({e.vars})</span>
+				</label>
+			{/each}
+		</fieldset>
+		<fieldset>
+			<legend>Live app</legend>
+			<p class="muted hint">
+				How dev runs on the server, at its own address. Setup runs first (dependencies, migrations, seeds), then
+				the start command, which must listen on <code>$PORT</code> (127.0.0.1) and keep running. The app's host is
+				in <code>$PULSE_LIVE_HOST</code>, for frameworks that check it.
+			</p>
+			<label
+				>Setup <input class="mono" bind:value={liveSetup} maxlength="2000" placeholder="npm ci && npx prisma migrate deploy" /></label
+			>
+			<label
+				>Start <input class="mono" bind:value={liveStart} maxlength="2000" placeholder="npm run dev -- --port $PORT" /></label
+			>
+		</fieldset>
 		<dl>
 			<dt>Repository</dt>
 			<dd>{project.repo_url}</dd>
@@ -123,6 +172,35 @@
 	dd {
 		margin: 0;
 		word-break: break-all;
+	}
+	fieldset {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+	}
+	legend {
+		margin-bottom: 0.25rem;
+		padding: 0;
+		font-weight: 600;
+	}
+	.hint {
+		font-size: 0.75rem;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.9rem;
+	}
+	.check input {
+		width: auto;
+	}
+	.mono {
+		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	}
 	.buttons {
 		display: flex;

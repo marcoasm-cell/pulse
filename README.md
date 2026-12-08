@@ -90,10 +90,12 @@ involved, so no credentials are allowed.
 | POST | `/api/users` | admins only: `{email, name, password, admin?}`; the first user to register is an admin |
 | PATCH | `/api/users/{id}` | admins only: `{email?, name?, password?, admin?}`; admins can't remove their own admin flag |
 | GET/POST | `/api/projects` | POST `{name, repo_url, git_host_id?, task_tracker?, task_tracker_id?}` → 202, clones in background; `git_host_id` is the git host whose token it uses (omitted: the only one connected for the repo's host, 400 if there are several; `null`: none); 400 if the repo isn't reachable, 409 if its folder name is taken |
-| PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
+| PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, databases?, live_setup?, live_start?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `databases` its temporary databases, `["postgres", "mysql"]` or either, the first being `DATABASE_URL` (needs the sandbox); `live_setup` and `live_start` how its live app starts (see Live apps); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
 | GET/DELETE | `/api/projects/{id}` | DELETE removes the clone and its agent runs (refused while one is in progress) |
 | POST | `/api/projects/{id}/commands/{name}/run` | anyone who sees the project queues one of its commands → 201 with a run of `kind: "command"` (`command_name`, its command line in `prompt`, no provider). It runs like an agent run (one at a time per project, on the latest `dev`, in the sandbox) but with no token, its output and errors together in `result`, and everything it changed thrown away (ignored files are kept); it isn't reviewed, edited or continued |
 | POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only admins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
+| GET/POST/DELETE | `/api/projects/{id}/live` | the project's live app (see Live apps): `{status: "starting"\|"running"\|"stopped"\|"failed", url, enabled, configured, port, commit_sha, error, log, started_at, stopped_at, user_id}`; `enabled` is whether live apps are on, `configured` whether the project has a `live_start`; `log` its output (setup, start, the app's). POST → 202 starts it on the latest `dev`, or restarts it (409 when it's off, not configured, the project isn't cloned or `max_apps` are running); DELETE stops it. Anyone who sees the project while the sandbox is on; only admins without it |
+| POST | `/api/projects/{id}/live/open` | `{url}`: a link to the running app that signs the browser in, one use, valid for a minute (409 when it isn't running) |
 | POST | `/api/projects/{id}/promote` | `{to, from?}` promotes a branch → 201 with a run of `kind: "promote"` (`source_branch`, `target_branch`, no provider): `to` is `staging` (from `dev`) or `main` (from `staging`, the default, or `dev`). Queued and run like any other run (one at a time per project); it brings `to` up to `from` on the remote: creates it if missing, fast-forwards it when it can, and otherwise pushes a merge commit (authored like run commits). Conflicts or a `to` that moves meanwhile fail without pushing anything. `result` says what happened, with the commits promoted. Anyone who sees the project promotes to `staging`; only the owner or an admin to `main` |
 | GET | `/api/projects/{id}/tree`, `/api/projects/{id}/file` | the repository, read-only, from git (never the working copy): `?path=&ref=`, `ref` a commit SHA (e.g. a run's) or empty for `dev` as last fetched. tree → `{sha, path, entries: [{name, path, type: "dir"\|"file"\|"symlink"\|"submodule", size}]}`; file → `{sha, path, type, size, binary, too_large, content}` (no content for binary files or over 1 MB; a symlink's is its target) |
 | POST | `/api/projects/{id}/clone` | retry a failed clone |
@@ -134,6 +136,38 @@ AppArmor and /proc masking (`security_opt: seccomp=unconfined, apparmor=unconfin
 systempaths=unconfined`), and on Ubuntu 24.04 hosts possibly
 `kernel.apparmor_restrict_unprivileged_userns=0`. Set `enabled = false` only where every
 user is trusted (e.g. development).
+
+Temporary databases: a project can have PostgreSQL and/or MySQL (`databases`, Edit → Temporary
+databases). Every agent run, command, terminal and live app then gets its own, started inside
+its sandbox by [`api/lib/sandbox/databases.sh`](api/lib/sandbox/databases.sh): empty, in the
+sandbox's `/tmp`, listening on 127.0.0.1 on a free port with a random password, and gone when
+the sandbox ends. The command finds them in its environment: `DATABASE_URL` (the first one),
+`POSTGRES_URL` with libpq's `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and
+`MYSQL_URL` with the MySQL client's `MYSQL_HOST`, `MYSQL_TCP_PORT`, `MYSQL_PWD`. The user is
+`app`, owner of the `app` database, and can create others (e.g. a test database). Agents are
+told about them in the prompt. PostgreSQL takes a second or two to start, MySQL a few more.
+The servers come from the system: PostgreSQL (the `.deb` depends on it, as Pulse's own
+database) and MariaDB or MySQL (`mariadb-server`, suggested; neither needs its service
+running). The Docker image has both. They need the sandbox: without it they aren't started.
+
+Live apps: a project's `dev` running on the server, at `https://<project>.<[live] domain>`
+(the repository name as a DNS label), for the people who see the project. Set its
+`live_setup` (dependencies, migrations, seeds) and `live_start` (must listen on `$PORT`, on
+127.0.0.1 or ::1, and keep running) in Edit → Live app, then Start it from the project's
+page. It runs from its own checkout of `dev` (under `[live] dir`), so agents keep working in
+the clone, in the sandbox with the project's temporary databases (empty at every start: let
+the setup migrate and seed them). Restart picks up the latest `dev`. It stops when asked,
+when it exits, after `idle_minutes` without requests or open connections, and when Pulse
+stops; at most `max_apps` run at once. Pulse proxies the app's host to it (WebSockets and
+streaming included), so the app's code runs on another origin than Pulse and never sees
+Pulse's session. To get in, Open asks Pulse for a one-use link that sets an HTTP-only cookie
+on the app's host (12 hours, checked against the project's members on every request) and
+that cookie is never passed on to the app. The app gets `PULSE_LIVE_URL` and
+`PULSE_LIVE_HOST` in its environment, for frameworks that only answer known hosts (Rails'
+`config.hosts`, Vite's `server.allowedHosts`), and the original `Host`, plus
+`X-Forwarded-Host` and `X-Forwarded-Proto`, on every request. Set `[live] domain` and
+route its wildcard to Pulse with its `Host` kept: see
+[`docker/nginx-live.conf`](docker/nginx-live.conf) (wildcard DNS record and certificate).
 
 ## API layout
 

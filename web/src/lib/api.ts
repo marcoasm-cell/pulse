@@ -72,8 +72,42 @@ export interface Project {
   git_host_id: number | null;
   // What anyone on the project can run (tests, lint...), in the sandbox.
   commands: ProjectCommand[];
+  // Temporary databases started in the sandbox of every run, terminal and live
+  // app, empty each time; the first is DATABASE_URL.
+  databases: DatabaseEngine[];
+  // How its live app starts: live_setup (optional), then live_start, which
+  // must listen on $PORT. No live app without live_start.
+  live_setup: string | null;
+  live_start: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type DatabaseEngine = "postgres" | "mysql";
+
+export type LiveAppStatus = "starting" | "running" | "stopped" | "failed";
+
+// A project's live app: its dev running on the server, at `url`.
+export interface LiveApp {
+  id: number | null;
+  project_id: number;
+  // Who started it last.
+  user_id: number | null;
+  slug: string;
+  status: LiveAppStatus;
+  // Whether live apps are on ([live] domain in the server's config).
+  enabled: boolean;
+  // Whether the project has a start command.
+  configured: boolean;
+  url: string | null;
+  port: number | null;
+  // The dev commit it runs.
+  commit_sha: string | null;
+  error: string | null;
+  // Its output: setup, start, and what the app prints.
+  log: string | null;
+  started_at: string | null;
+  stopped_at: string | null;
 }
 
 // A null task_tracker unlinks the project from its tracker project. git_host_id
@@ -87,6 +121,9 @@ export interface ProjectInput {
   name?: string;
   // Replaces the project's commands.
   commands?: ProjectCommand[];
+  databases?: DatabaseEngine[];
+  live_setup?: string | null;
+  live_start?: string | null;
   git_host_id?: number | null;
   task_tracker?: TrackerSource | null;
   task_tracker_id?: string | null;
@@ -378,6 +415,13 @@ export const api = {
   // Queues a promotion: dev → staging, staging (default) or dev → main.
   promote: (projectId: number, to: "staging" | "main", from?: "dev" | "staging") =>
     request<AgentRun>("POST", `/projects/${projectId}/promote`, { to, from }),
+  liveApp: (projectId: number) => request<LiveApp>("GET", `/projects/${projectId}/live`),
+  // Starts the live app, or restarts it on the latest dev.
+  startLiveApp: (projectId: number) => request<LiveApp>("POST", `/projects/${projectId}/live`),
+  stopLiveApp: (projectId: number) => request<LiveApp>("DELETE", `/projects/${projectId}/live`),
+  // A one-use link, valid for a minute, that signs the browser into the app.
+  openLiveApp: (projectId: number) =>
+    request<{ url: string }>("POST", `/projects/${projectId}/live/open`),
   retryClone: (id: number) => request<Project>("POST", `/projects/${id}/clone`),
   members: (projectId: number) =>
     request<ProjectMember[]>("GET", `/projects/${projectId}/members`),

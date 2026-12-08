@@ -54,6 +54,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     npm install -g @anthropic-ai/claude-code @google/gemini-cli && \
     npm cache clean --force
 
+# The servers of the projects' temporary databases (see SandboxDatabases), run
+# inside the sandbox, never as services: no cluster or datadir of their own.
+RUN mkdir -p /etc/postgresql-common/createcluster.d && \
+    echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.d/pulse.conf && \
+    apt-get update -qq && \
+    apt-get install --no-install-recommends -y postgresql mariadb-server mariadb-client && \
+    rm -rf /var/lib/mysql/* /var/lib/apt/lists /var/cache/apt/archives
+
 # HOME is /var/lib/pulse as in the systemd unit: project clones go to
 # /var/lib/pulse/dev/pulse (mount a volume there to keep them).
 RUN groupadd --system --gid 1000 pulse && \

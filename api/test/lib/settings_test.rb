@@ -31,6 +31,22 @@ class SettingsTest < ActiveSupport::TestCase
     assert_equal "", s.agent_instructions
   end
 
+  test "live apps are off without a domain" do
+    s = Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32, "projects_dir" => "/srv/pulse/projects" })
+    refute s.live.enabled?
+    assert_equal [ "https", 3, 60, 600, Pathname("/srv/pulse/live") ],
+      [ s.live.scheme, s.live.max_apps, s.live.idle_minutes, s.live.start_timeout_seconds, s.live.dir ]
+
+    s = Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32,
+      "live" => { "domain" => "*.Live.Example.com.", "max_apps" => 5 } })
+    assert s.live.enabled?
+    assert_equal [ "live.example.com", 5 ], [ s.live.domain, s.live.max_apps ]
+    assert_equal "https://shop.live.example.com", s.live.url("shop")
+    assert_raises(ArgumentError) do
+      Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32, "live" => { "scheme" => "ftp" } })
+    end
+  end
+
   test "rejects a short jwt_secret" do
     assert_raises(ArgumentError) { Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "short" }) }
   end

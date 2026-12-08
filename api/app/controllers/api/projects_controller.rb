@@ -36,8 +36,10 @@ class Api::ProjectsController < Api::BaseController
     render json: project, status: :accepted
   end
 
-  # PATCH {name?, git_host_id?, commands?, task_tracker?, task_tracker_id?}:
-  # commands ([{name, command}]) replaces the project's commands. Renames the
+  # PATCH {name?, git_host_id?, commands?, databases?, live_setup?, live_start?,
+  # task_tracker?, task_tracker_id?}: commands ([{name, command}]) replaces the
+  # project's commands; databases (["postgres", "mysql"]) its temporary
+  # databases; live_setup and live_start how its live app starts. Renames the
   # project, switches the git host it uses (one of the owner's, checked against
   # the repository; null for none) and/or links it to a tracker project; a null
   # or empty task_tracker unlinks it.
@@ -53,6 +55,16 @@ class Api::ProjectsController < Api::BaseController
       bad_request!("commands must be a list of {name, command}") unless list.nil? || list.is_a?(Array)
       project.commands = list
     end
+    if params.key?(:databases)
+      list = params[:databases]
+      bad_request!("databases must be a list of postgres and/or mysql") unless list.nil? || list.is_a?(Array)
+      project.databases = list
+      if project.databases.any? && !Sandbox.enabled?
+        bad_request!("temporary databases need the sandbox ([sandbox] in the config)")
+      end
+    end
+    project.live_setup = params[:live_setup] if params.key?(:live_setup)
+    project.live_start = params[:live_start] if params.key?(:live_start)
     project.assign_attributes(task_tracker_params) if params.key?(:task_tracker)
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
     check_access!(project) if project.git_host_id_changed?
@@ -78,14 +90,16 @@ class Api::ProjectsController < Api::BaseController
     render json: project, status: :accepted
   end
 
-  # Removes the project, its runs, its clone and its sandbox home.
+  # Removes the project, its runs, its clone, its sandbox home and its live app.
   def destroy
     project = managed_project
     conflict!("project has a run in progress; cancel it first") if project.agent_runs.running.exists?
+    conflict!("its live app is still stopping; try again in a moment") unless LiveApps.stop(project)
 
     project.delete
     FileUtils.rm_rf(project.dir)
     FileUtils.rm_rf(Sandbox.home_for(project))
+    FileUtils.rm_rf(LiveApps.dir_for(project))
     head :no_content
   end
 

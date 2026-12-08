@@ -38,9 +38,14 @@ class AgentRunner
   # What the CLI prints when the session to resume doesn't exist (anymore).
   SESSION_NOT_FOUND = "No conversation found with session ID"
 
-  # The configured agent instructions, then the run's prompt.
+  # The configured agent instructions, the project's databases, then the run's prompt.
   def self.build_prompt(run, instructions = Pulse.settings.agent_instructions)
-    [ instructions.presence, task_prompt(run) ].compact.join("\n\n")
+    [ instructions.presence, databases_note(run), task_prompt(run) ].compact.join("\n\n")
+  end
+
+  # The temporary databases this run has (see SandboxDatabases): only in the sandbox.
+  def self.databases_note(run)
+    SandboxDatabases.prompt_note(run.project.databases) if Sandbox.enabled?
   end
 
   # The parent run's provider session when this run can continue it: the
@@ -53,8 +58,9 @@ class AgentRunner
 
   # The prompt sent when resuming the parent's conversation.
   def self.resume_prompt(run)
-    "Follow-up run ##{run.id}. Pulse committed and pushed your previous changes; the project folder " \
-      "may have changed since (other runs or pushes), so re-read files before editing them.\n\n#{run.prompt}"
+    [ "Follow-up run ##{run.id}. Pulse committed and pushed your previous changes; the project folder " \
+      "may have changed since (other runs or pushes), so re-read files before editing them.",
+      databases_note(run), run.prompt ].compact.join("\n\n")
   end
 
   # Prepends the earlier runs of the follow-up chain (prompt and outcome,

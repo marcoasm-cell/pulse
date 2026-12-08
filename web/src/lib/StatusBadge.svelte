@@ -1,8 +1,8 @@
 <script lang="ts">
-	// Project, run and Pulse task statuses.
+	// Project, run, Pulse task and live app statuses.
 	let { status }: { status: string } = $props();
 
-	const live = $derived(status === 'running' || status === 'cloning');
+	const live = $derived(status === 'running' || status === 'cloning' || status === 'starting');
 </script>
 
 <span class="badge {status}">
@@ -31,6 +31,7 @@
 	}
 	.running,
 	.cloning,
+	.starting,
 	.in_progress {
 		background: var(--info-bg);
 		color: var(--info);

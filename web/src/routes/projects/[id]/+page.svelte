@@ -3,6 +3,7 @@
 	import { api, type Project, type ProjectMember, type AgentRun, type PulseTask, type User } from '#lib/api.ts';
 	import { initials, message } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
+	import LiveAppCard from '#lib/LiveAppCard.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import NewTask from '#lib/NewTask.svelte';
@@ -203,6 +204,10 @@
 			>
 		{/each}
 	</div>
+{/if}
+
+{#if project}
+	{#key project.id}<LiveAppCard {project} {manages} />{/key}
 {/if}
 
 <div class="split">

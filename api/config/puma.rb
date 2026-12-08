@@ -15,6 +15,10 @@ plugin :tmp_restart if ENV.fetch("RAILS_ENV", "development") == "development"
 
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
 
+# Live apps: whatever a previous process ran is gone; this one's stop with it.
+after_booted { Rails.application.executor.wrap { LiveApps.reset! } }
+after_stopped { LiveApps.stop_all }
+
 if Pulse::Settings.current.dispatch
   # Marks runs a previous process left `running` as failed, checks the sandbox
   # and schedules the dispatcher.

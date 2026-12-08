@@ -17,6 +17,9 @@ class Project < ApplicationRecord
   COMMAND_NAME = /\A[A-Za-z0-9][A-Za-z0-9 _.:-]{0,39}\z/
   MAX_COMMAND_LENGTH = 2000
 
+  # How long the live app's setup and start command lines can be.
+  MAX_LIVE_COMMAND_LENGTH = 2000
+
   enum :status, %w[cloning ready failed].index_by(&:itself)
 
   belongs_to :user
@@ -25,12 +28,16 @@ class Project < ApplicationRecord
   has_many :agent_runs
   has_many :tasks
   has_many :members, class_name: "ProjectMember"
+  # The project's `dev` running on the server (see LiveApps).
+  has_one :live_app
 
   # The tracker project the tasks come from: both set, or neither.
   validates :task_tracker, inclusion: { in: Trackers::SOURCES }, allow_nil: true
   validate :task_tracker_link
   validate :git_host_matches_repository, if: :git_host
   validate :commands_are_valid
+  validate :databases_are_valid
+  validates :live_setup, :live_start, length: { maximum: MAX_LIVE_COMMAND_LENGTH }
 
   # Admins see every project; everyone else the ones they own or are assigned to.
   def self.visible_to(user)
@@ -68,6 +75,23 @@ class Project < ApplicationRecord
     end)
   end
 
+  # The temporary databases its sandboxes start (see SandboxDatabases), in
+  # order: the first one is DATABASE_URL. Blanks and repeats are dropped.
+  def databases=(list)
+    super(Array(list).map { |d| d.to_s.strip }.compact_blank.uniq)
+  end
+
+  def live_setup=(line)
+    super(line.to_s.strip.presence)
+  end
+
+  def live_start=(line)
+    super(line.to_s.strip.presence)
+  end
+
+  # Whether it says how to start its live app.
+  def live? = live_start.present?
+
   # The credentials for every git command on the repository: those of its git
   # host, whoever runs it. None without one (SSH URLs use the server's keys).
   def git_auth
@@ -94,6 +118,11 @@ class Project < ApplicationRecord
       end
       dups = names.select { |n| names.count { |m| m.casecmp?(n) } > 1 }.uniq
       errors.add(:commands, "names must be unique: #{dups.join(", ")}") if dups.any?
+    end
+
+    def databases_are_valid
+      unknown = databases - SandboxDatabases::ENGINES
+      errors.add(:databases, "can only be #{SandboxDatabases::ENGINES.join(" or ")}, not #{unknown.join(", ")}") if unknown.any?
     end
 
     def git_host_matches_repository

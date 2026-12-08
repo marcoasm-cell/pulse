@@ -55,6 +55,22 @@ enabled = true
 # Each project's home (CLI sessions, caches). Defaults to `sandbox` next to projects_dir.
 # homes_dir = "/var/lib/pulse/dev/sandbox"
 
+# Live apps: a project's dev running on the server at <project>.<domain>, started
+# from its page ("Live app"), with its temporary databases. Off without a domain.
+# Needs a wildcard DNS record and certificate for *.<domain>, proxied to Pulse
+# with its Host kept: see nginx-live.conf in the repository's docker/ folder. The apps run in the sandbox.
+[live]
+# domain = "live.pulse.example.com"
+# scheme = "https"
+# At most this many apps run at once.
+# max_apps = 3
+# An app stops after this long without requests or open connections (0: never).
+# idle_minutes = 60
+# How long setup + start have to get the app listening on $PORT.
+# start_timeout_seconds = 600
+# Each app's checkout of dev. Defaults to `live` next to projects_dir.
+# dir = "/var/lib/pulse/dev/live"
+
 [providers.claude_code]
 command = "claude"
 args = ["--permission-mode", "acceptEdits"]

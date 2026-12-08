@@ -16,6 +16,7 @@ require_relative "../lib/pulse/cipher"
 require_relative "../lib/pulse/version"
 require_relative "../lib/pulse/web_app"
 require_relative "../lib/pulse/cors"
+require_relative "../lib/pulse/live_proxy"
 
 module Pulse
   def self.settings
@@ -29,6 +30,16 @@ module Pulse
   # Cancellation events for the agent runs in progress in this process, by run id.
   def self.running
     @running ||= Concurrent::Map.new
+  end
+
+  # The live apps running in this process (LiveAppProcess), by project id, and
+  # the tickets that open them (see LiveApps).
+  def self.live_apps
+    @live_apps ||= Concurrent::Map.new
+  end
+
+  def self.live_tickets
+    @live_tickets ||= Concurrent::Map.new
   end
 
   class Application < Rails::Application
@@ -48,5 +59,8 @@ module Pulse
     config.middleware.use Pulse::WebApp, File.expand_path("../../web/build", __dir__)
     # Before everything else so preflight requests never reach the router.
     config.middleware.insert_before 0, Pulse::Cors
+    # Before that: requests for a live app's host (<slug>.<[live] domain>) are
+    # the app's, never Pulse's.
+    config.middleware.insert_before 0, Pulse::LiveProxy
   end
 end

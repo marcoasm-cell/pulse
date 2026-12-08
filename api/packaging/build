@@ -76,6 +76,7 @@ for format in $FORMATS; do
         deb) fpm "${common[@]}" -t deb -p "$DIST/pulse_${VERSION}-1_amd64.deb" \
                 -d git -d postgresql -d util-linux -d bubblewrap \
                 -d libyaml-0-2 -d "libffi8 | libffi7" -d libssl3 -d zlib1g -d libcrypt1 \
+                --deb-suggests "mariadb-server | mysql-server" \
                 usr etc ;;
         rpm) fpm "${common[@]}" -t rpm -p "$DIST/pulse-${VERSION}-1.x86_64.rpm" \
                 -d git -d postgresql-server -d util-linux -d bubblewrap \

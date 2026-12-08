@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -77,6 +77,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_000001) do
     t.unique_constraint ["user_id", "source"], name: "integrations_user_id_source_key"
   end
 
+  create_table "live_apps", force: :cascade do |t|
+    t.bigint "project_id", null: false
+    t.bigint "user_id"
+    t.text "slug", null: false
+    t.text "status", default: "stopped", null: false
+    t.integer "port"
+    t.text "commit_sha"
+    t.text "error"
+    t.text "log"
+    t.timestamptz "started_at"
+    t.timestamptz "stopped_at"
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+
+    t.check_constraint "slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text", name: "live_apps_slug_check"
+    t.check_constraint "status = ANY (ARRAY['starting'::text, 'running'::text, 'stopped'::text, 'failed'::text])", name: "live_apps_status_check"
+    t.unique_constraint ["project_id"], name: "live_apps_project_id_key"
+    t.unique_constraint ["slug"], name: "live_apps_slug_key"
+  end
+
   create_table "project_members", primary_key: ["project_id", "user_id"], force: :cascade do |t|
     t.bigint "project_id", null: false
     t.bigint "user_id", null: false
@@ -101,10 +121,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_000001) do
     t.text "task_tracker_id"
     t.bigint "git_host_id"
     t.jsonb "commands", default: [], null: false
+    t.text "databases", default: [], null: false, array: true
+    t.text "live_setup"
+    t.text "live_start"
     t.index ["git_host_id"], name: "projects_git_host_idx"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true
     t.index ["user_id"], name: "projects_user_idx"
     t.check_constraint "(task_tracker IS NULL) = (task_tracker_id IS NULL)", name: "projects_task_tracker_link_check"
+    t.check_constraint "databases <@ ARRAY['postgres'::text, 'mysql'::text]", name: "projects_databases_check"
     t.check_constraint "status = ANY (ARRAY['cloning'::text, 'ready'::text, 'failed'::text])", name: "projects_status_check"
     t.check_constraint "task_tracker = ANY (ARRAY['jira'::text, 'trello'::text, 'openproject'::text, 'github'::text, 'gitlab'::text, 'linear'::text])", name: "projects_task_tracker_check"
   end
@@ -149,6 +173,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_000001) do
   add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
   add_foreign_key "git_hosts", "users", name: "git_hosts_user_id_fkey", on_delete: :cascade
   add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
+  add_foreign_key "live_apps", "projects", name: "live_apps_project_id_fkey", on_delete: :cascade
+  add_foreign_key "live_apps", "users", name: "live_apps_user_id_fkey", on_delete: :nullify
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "projects", "git_hosts", name: "projects_git_host_id_fkey", on_delete: :nullify

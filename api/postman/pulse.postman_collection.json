@@ -692,6 +692,87 @@
           }
         },
         {
+          "name": "Get live app",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "live"
+              ]
+            },
+            "description": "The project's live app: `{status, url, enabled, configured, port, commit_sha, error, log, ...}`."
+          }
+        },
+        {
+          "name": "Start live app",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "live"
+              ]
+            },
+            "description": "202: starts the live app on the latest `dev`, or restarts it. Needs the project's `live_start` and `[live] domain` in the config."
+          }
+        },
+        {
+          "name": "Stop live app",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "live"
+              ]
+            },
+            "description": "Stops the live app."
+          }
+        },
+        {
+          "name": "Open live app",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/live/open",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "live",
+                "open"
+              ]
+            },
+            "description": "`{url}`: a one-use link, valid for a minute, that signs a browser into the running app."
+          }
+        },
+        {
           "name": "Retry clone",
           "request": {
             "method": "POST",

@@ -1,11 +1,13 @@
 # Runs code from a project (the agent CLIs, the project's commands) isolated
 # from Pulse with bubblewrap: own user, PID, IPC and mount namespaces, and only
 #   - the system (/usr, a few files from /etc) and Sandbox settings `paths`, read-only;
-#   - the project's clone at /workspace, with its .git read-only, so nothing in
-#     there (hooks, config) can make Pulse's own git commands run code;
+#   - the project's clone (or its live app's checkout) at /workspace, with its
+#     .git read-only, so nothing in there (hooks, config) can make Pulse's own
+#     git commands run code;
 #   - the project's own home (CLI sessions and caches), at /home/agent;
 #   - a fresh /tmp, /proc and /dev;
-#   - the network.
+#   - the network;
+#   - the project's temporary databases, started in its /tmp (see SandboxDatabases).
 # Not the Pulse config (encryption key, JWT secret), the database password in
 # Pulse's environment, the service user's home (SSH keys, other projects) or
 # other processes. The environment is only what the caller passes.
@@ -42,15 +44,22 @@ module Sandbox
   end
 
   # How to spawn `argv` for `project`: [env, argv, chdir]. With the sandbox off,
-  # the command runs as is in the clone, with Pulse's environment plus `env`.
+  # the command runs as is in the clone, with Pulse's environment plus `env`,
+  # and without the project's databases (they need the sandbox to go away).
   # `interactive` keeps the terminal it's given (a web terminal's PTY): bwrap
   # otherwise starts a new session, so the sandbox can't type into Pulse's
-  # terminal, which with a PTY of its own is only its own.
-  def command(project, argv, env: {}, interactive: false)
-    return [ env, argv, project.dir.to_s ] unless enabled?
+  # terminal, which with a PTY of its own is only its own. `workdir` is the
+  # folder mounted at /workspace, the clone unless given.
+  def command(project, argv, env: {}, interactive: false, workdir: project.dir)
+    return [ env, argv, workdir.to_s ] unless enabled?
 
     home = home_for(project)
     FileUtils.mkdir_p(home, mode: 0o700)
+    databases = Array(project.try(:databases))
+    if databases.any?
+      db_env, argv = SandboxDatabases.wrap(databases, argv)
+      env = db_env.merge(env)
+    end
     vars = PASSTHROUGH_ENV.filter_map { |k| [ k, ENV[k] ] if ENV[k] }.to_h
       .merge("HOME" => HOME, "PATH" => path, "USER" => "agent", "TMPDIR" => "/tmp", "LANG" => ENV.fetch("LANG", "C.UTF-8"))
       .merge(env)
@@ -66,12 +75,12 @@ module Sandbox
       *settings.paths.select { |p| File.exist?(p) }.flat_map { |p| [ "--ro-bind", p, p ] },
       "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
       "--bind", home.to_s, HOME,
-      "--bind", project.dir.to_s, WORKDIR,
-      *git_dir_read_only(project),
+      "--bind", workdir.to_s, WORKDIR,
+      *git_dir_read_only(workdir),
       "--chdir", WORKDIR,
       "--", *argv
     ]
-    [ {}, wrapped, project.dir.to_s ]
+    [ {}, wrapped, workdir.to_s ]
   end
 
   # Runs `true` in a sandbox and raises Error with what went wrong when it
@@ -107,8 +116,8 @@ module Sandbox
     end
   end
 
-  def git_dir_read_only(project)
-    git = project.dir.join(".git")
+  def git_dir_read_only(workdir)
+    git = Pathname(workdir).join(".git")
     git.exist? ? [ "--ro-bind", git.to_s, "#{WORKDIR}/.git" ] : []
   end
 end

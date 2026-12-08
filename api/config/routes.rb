@@ -30,6 +30,9 @@ Rails.application.routes.draw do
       post "commands/:name/run" => "project_commands#run", constraints: { name: %r{[^/]+} }, format: false
       post "terminal" => "project_terminals#create"
       post "promote" => "project_promotions#create"
+      resource :live, only: %i[show create destroy], controller: "project_live_apps" do
+        post "open"
+      end
     end
 
     resources :agent_runs, only: %i[index show create update destroy] do

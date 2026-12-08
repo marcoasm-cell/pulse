@@ -1,4 +1,5 @@
 require "test_helper"
+require "net/http"
 
 # Runs with bubblewrap from PULSE_TEST_BWRAP or the PATH; skipped without it.
 class SandboxTest < ActiveSupport::TestCase
@@ -96,6 +97,54 @@ class SandboxTest < ActiveSupport::TestCase
     assert_equal "completed", run.reload.status
   ensure
     FileUtils.rm_f(secret) if secret
+  end
+
+  test "commands get the project's temporary databases, gone when they end" do
+    pg = Dir.glob("/usr/lib/postgresql/*/bin/initdb").any?
+    mysql = %w[/usr/sbin/mariadbd /usr/sbin/mysqld].any? { |f| File.executable?(f) }
+    skip "PostgreSQL and MySQL/MariaDB aren't installed" unless pg && mysql
+
+    @project.update!(databases: %w[postgres mysql])
+    line = 'psql -tA -c "SELECT current_database()" && mysql --protocol=tcp -uapp -N -e "SELECT database()" app && ' \
+      'echo "url=$DATABASE_URL"'
+    run = AgentRun.create!(user: @user, project: @project, kind: "command", command_name: "db", prompt: line, status: "running")
+    AgentRunner.new(run).run
+    run.reload
+    assert run.completed?, "#{run.error}\n#{run.result}"
+    ready, out = run.result.lines.map(&:chomp).partition { |l| l.start_with?("pulse: ") }
+    assert_match(/\Apulse: PostgreSQL ready on 127\.0\.0\.1:\d+, database app/, ready.first)
+    assert_match(/\Apulse: MySQL ready on 127\.0\.0\.1:\d+, database app/, ready.last)
+    assert_equal [ "app", "app" ], out.first(2)
+    port = out.last[%r{\Aurl=postgres://app:\w+@127\.0\.0\.1:(\d+)/app\z}, 1]
+    assert port, out.last
+    assert_raises(Errno::ECONNREFUSED) { TCPSocket.new("127.0.0.1", port.to_i) }
+
+    # Agents are told about them.
+    assert_includes AgentRunner.build_prompt(run, ""), "PostgreSQL in POSTGRES_URL and MySQL in MYSQL_URL"
+  end
+
+  test "live apps run in the sandbox with their databases, and take them down when they stop" do
+    skip "PostgreSQL isn't installed" unless Dir.glob("/usr/lib/postgresql/*/bin/initdb").any?
+    skip "python3 isn't installed" unless File.executable?("/usr/bin/python3")
+
+    @project.update!(databases: %w[postgres], live_setup: 'psql -tA -c "CREATE TABLE items (id int)"',
+      live_start: 'echo "db=$PGPORT"; exec python3 -m http.server "$PORT" --bind 127.0.0.1')
+    LiveApps.start(@project, @user)
+    deadline = Time.current + 30
+    sleep 0.1 until @project.reload.live_app.status != "starting" || Time.current > deadline
+    app = @project.live_app
+    assert app.running?, "#{app.error}\n#{LiveApps.state(@project)["log"]}"
+    log = LiveApps.state(@project)["log"]
+    assert_match(/PostgreSQL ready.*CREATE TABLE.*pulse: start:/m, log)
+    db_port = log[/^db=(\d+)$/, 1].to_i
+
+    assert_equal "200", Net::HTTP.get_response(URI("http://127.0.0.1:#{app.port}/README.md")).code
+    LiveApps.stop(@project)
+    assert_equal "stopped", app.reload.status
+    assert_raises(Errno::ECONNREFUSED) { TCPSocket.new("127.0.0.1", db_port) }
+  ensure
+    LiveApps.stop_all
+    FileUtils.rm_rf(LiveApps.dir_for(@project)) if @project
   end
 
   test "runs fail when the sandbox can't start, instead of running without it" do

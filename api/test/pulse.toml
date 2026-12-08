@@ -14,3 +14,9 @@ author_email = "pulse@test"
 # Off: tests that need it turn it on (see SandboxTest).
 [sandbox]
 enabled = false
+
+# Live apps on <slug>.live.test, over plain HTTP (see LiveAppsTest).
+[live]
+domain = "live.test"
+scheme = "http"
+dir = "../tmp/test-live"
