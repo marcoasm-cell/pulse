@@ -69,6 +69,8 @@ to their provider's CLI right away (no queue, no sync, no commit), in the sandbo
 clone mounted read-only, and the reply is kept with the conversation. Claude Code resumes
 the chat's conversation on each message; with Gemini, or when that session is gone, the
 earlier messages are sent as text. Chats are private to their user and kept until deleted.
+A **general** chat is about no project: the agent runs in an empty, read-only folder of the
+user's (`<sandbox homes_dir>/chats-user-<id>-workspace`).
 
 ## API
 
@@ -116,7 +118,7 @@ involved, so no credentials are allowed.
 | GET/POST | `/api/projects/{id}/tasks` | the project's Pulse tasks (`?status=`, comma-separated), by status then most recently updated; POST `{title, description?, status?, assignee_id?}` |
 | GET/PATCH/DELETE | `/api/tasks/{id}` | a Pulse task; PATCH `{title?, description?, status?, assignee_id?}` (anyone who sees the project); DELETE by its creator, the project's owner or an admin (its runs are kept) |
 | GET | `/api/projects/{id}/assignees` | who its tasks can be assigned to: the owner and the members |
-| GET/POST | `/api/chats` | chats with the agent about a project, outside of runs; each user sees only their own. GET `?project_id=&limit=` → `[{id, project_id, title, provider, model, session_id, replying, created_at, updated_at}]`, most recently active first; POST `{project_id, message, provider?, model?}` → 201 with the chat and its `messages: [{id, role: "user"\|"assistant", content, status: "pending"\|"completed"\|"failed"\|"cancelled", error, created_at, finished_at}]` (409 if the project isn't cloned). The reply is written in the background (`pending` until then): the provider's CLI in the sandbox with the clone read-only, as it is (no sync, no commit, no run slot), with chat instructions instead of `agent_instructions`. Claude Code resumes the chat's conversation; otherwise the earlier messages are sent as text |
+| GET/POST | `/api/chats` | chats with the agent about a project, outside of runs; each user sees only their own. GET `?project_id=&limit=` (`project_id=general` for the general chats) → `[{id, project_id, title, provider, model, session_id, replying, created_at, updated_at}]`, most recently active first; POST `{project_id?, message, provider?, model?}` (no `project_id`: a general chat, `project_id: null`) → 201 with the chat and its `messages: [{id, role: "user"\|"assistant", content, status: "pending"\|"completed"\|"failed"\|"cancelled", error, created_at, finished_at}]` (409 if the project isn't cloned). The reply is written in the background (`pending` until then): the provider's CLI in the sandbox with the clone read-only, as it is (no sync, no commit, no run slot), with chat instructions instead of `agent_instructions`. Claude Code resumes the chat's conversation; otherwise the earlier messages are sent as text |
 | GET/PATCH/DELETE | `/api/chats/{id}` | the chat with its messages; PATCH `{title}`; DELETE (409 while replying) |
 | POST | `/api/chats/{id}/messages` | `{message}` → 201 with the chat; 409 while the agent is still replying |
 | POST | `/api/chats/{id}/cancel` | stops the reply being written |

@@ -117,6 +117,32 @@ class ChatsTest < ActionDispatch::IntegrationTest
     assert_response :bad_request, "can't chat about a project they can't see"
   end
 
+  test "a general chat is about no project" do
+    post "/api/chats", params: { message: "What is a monad?" }, headers: auth(@token), as: :json
+    assert_response :created
+    chat = response.parsed_body
+    assert_nil chat["project_id"]
+    assert_equal [ "completed", "nothing to do" ], chat["messages"].last.values_at("status", "content")
+    first_session = chat["session_id"]
+    assert first_session
+
+    chat = say(chat["id"], "and then?")
+    assert_equal "resumed #{first_session}\nnothing to do", chat["messages"].last["content"]
+    prompt = ChatResponder.build_prompt(Chat.find(chat["id"]), ChatMessage.new(role: "user", content: "next"))
+    assert prompt.start_with?(ChatResponder::GENERAL_INSTRUCTIONS)
+    refute_match(/Project:/, prompt)
+
+    start_chat("about the repo")
+    get "/api/chats", params: { project_id: "general" }, headers: auth(@token)
+    assert_equal [ chat["id"] ], response.parsed_body.map { |c| c["id"] }
+    get "/api/chats", headers: auth(@token)
+    assert_equal 2, response.parsed_body.size
+  ensure
+    workspace = Chat.new(user_id: @user.id).workspace
+    FileUtils.rm_rf(workspace.dir)
+    FileUtils.rm_rf(Sandbox.home_for(workspace))
+  end
+
   test "needs a message and a cloned project" do
     start_chat(" ")
     assert_response :bad_request

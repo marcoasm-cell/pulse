@@ -3,10 +3,15 @@
 class Api::ChatsController < Api::BaseController
   MAX_MESSAGE_LENGTH = 100_000
 
-  # GET ?project_id=&limit= → the chats, most recently active first, without messages.
+  # GET ?project_id=&limit= → the chats, most recently active first, without
+  # messages. `project_id=general` for the general chats only.
   def index
     chats = current_chats.order(updated_at: :desc).limit((params[:limit] || 100).to_i.clamp(1, 500))
-    chats = chats.where(project_id: params[:project_id]) if params[:project_id].present?
+    if params[:project_id] == "general"
+      chats = chats.where(project_id: nil)
+    elsif params[:project_id].present?
+      chats = chats.where(project_id: params[:project_id])
+    end
     render json: chats
   end
 
@@ -15,12 +20,15 @@ class Api::ChatsController < Api::BaseController
     render json: chat_json(current_chats.find(params[:id]))
   end
 
-  # POST {project_id, message, provider?, model?}: starts a chat with its first
+  # POST {project_id?, message, provider?, model?}: starts a chat with its first
   # message; the reply is written in the background (pending until then).
+  # Without a project_id, a general chat, about no project.
   def create
     text = message_param
-    project = current_projects.find_by(id: params.require(:project_id)) or bad_request!("project not found")
-    conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
+    if params[:project_id].present?
+      project = current_projects.find_by(id: params[:project_id]) or bad_request!("project not found")
+      conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
+    end
 
     # Provider and model default to the user's settings (the model only for
     # their preferred provider), as for runs.
@@ -48,7 +56,9 @@ class Api::ChatsController < Api::BaseController
     text = message_param
     chat = current_chats.find(params[:id])
     conflict!("the agent is still replying; wait or stop it first") if chat.pending_reply
-    conflict!("project is #{chat.project.status}; its repository isn't cloned") unless chat.project.ready?
+    if chat.project && !chat.project.ready?
+      conflict!("project is #{chat.project.status}; its repository isn't cloned")
+    end
 
     begin
       chat.ask!(text)

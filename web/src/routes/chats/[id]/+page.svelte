@@ -21,7 +21,7 @@
 	async function load() {
 		try {
 			chat = await api.chat(id);
-			project = await api.project(chat.project_id);
+			project = chat.project_id === null ? null : await api.project(chat.project_id);
 		} catch (err) {
 			error = message(err);
 		}
@@ -115,7 +115,7 @@
 			{:else}
 				<h1>{chat.title}</h1>
 				<p class="muted sub">
-					{#if project}<a href="/projects/{project.id}">{project.name}</a> ·{/if}
+					{#if project}<a href="/projects/{project.id}">{project.name}</a> ·{:else if chat.project_id === null}General ·{/if}
 					{chat.provider === 'gemini' ? 'Gemini' : 'Claude Code'}{chat.model ? ` (${chat.model})` : ''} · started
 					{timeAgo(chat.created_at)}
 				</p>
@@ -168,10 +168,15 @@
 			{#if project && project.status !== 'ready'}
 				<span class="muted small">The project is {project.status}.</span>
 			{/if}
-			<a class="button" href="/runs?{new URLSearchParams({ project: String(chat.project_id), prompt: draft })}" title="Queue a run with this message instead">
-				<Icon name="runs" size={16} /> Run instead
-			</a>
-			<button class="primary" disabled={sending || chat.replying || !draft.trim() || project?.status !== 'ready'}>
+			{#if chat.project_id !== null}
+				<a class="button" href="/runs?{new URLSearchParams({ project: String(chat.project_id), prompt: draft })}" title="Queue a run with this message instead">
+					<Icon name="runs" size={16} /> Run instead
+				</a>
+			{/if}
+			<button
+				class="primary"
+				disabled={sending || chat.replying || !draft.trim() || (chat.project_id !== null && project?.status !== 'ready')}
+			>
 				<Icon name="chat" size={16} /> Send
 			</button>
 		</div>
