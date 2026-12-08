@@ -490,6 +490,8 @@ export const api = {
       task_id?: number;
       status?: string;
       exclude_status?: string;
+      // Only queued or running runs and agent runs waiting for review.
+      open?: boolean;
       limit?: number;
     } = {},
   ) => {
