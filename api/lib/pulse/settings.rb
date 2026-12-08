@@ -122,7 +122,9 @@ module Pulse
 
       def live_settings(section, path)
         base = path ? File.dirname(path) : Dir.pwd
-        domain = section["domain"].to_s.strip.downcase.delete_prefix("*.").delete_suffix(".").presence
+        # Plain Ruby: puma.rb loads this before Rails, so no ActiveSupport (#presence).
+        domain = section["domain"].to_s.strip.downcase.delete_prefix("*.").delete_suffix(".")
+        domain = nil if domain.empty?
         scheme = section.fetch("scheme", "https")
         raise ArgumentError, "[live] scheme must be http or https" unless %w[http https].include?(scheme)
 
