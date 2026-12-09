@@ -5,6 +5,7 @@
 	import Icon from '#lib/Icon.svelte';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import RunItem from '#lib/RunItem.svelte';
+	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
 
 	type Filter = 'all' | 'active' | 'review';
 
@@ -19,6 +20,7 @@
 		project_id: Number(page.url.searchParams.get('project')) || 0,
 		prompt: page.url.searchParams.get('prompt') ?? ''
 	});
+	let images = $state<PromptImage[]>([]);
 	let busy = $state(false);
 
 	async function load() {
@@ -40,8 +42,9 @@
 		busy = true;
 		error = '';
 		try {
-			await api.createRun(form);
+			await api.createRun({ ...form, images });
 			form.prompt = '';
+			images = [];
 			await load();
 		} catch (err) {
 			error = message(err);
@@ -96,8 +99,7 @@
 </div>
 
 <form class="card new" onsubmit={create}>
-	<textarea rows="2" placeholder="What should the agent do?" bind:value={form.prompt} required
-	></textarea>
+	<PromptInput rows={2} bind:value={form.prompt} bind:images required />
 	<div class="row">
 		<select bind:value={form.project_id} required aria-label="Project">
 			{#each ready as p (p.id)}
@@ -159,9 +161,6 @@
 		flex-direction: column;
 		gap: 0.6rem;
 		margin-bottom: 1.5rem;
-	}
-	.new textarea {
-		resize: vertical;
 	}
 	.row {
 		display: flex;

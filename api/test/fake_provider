@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test stand-in for a provider CLI: called as
 # `fake_provider [--model M] [--resume S --fork-session] [--session-id S] -p PROMPT`.
-# The prompt says what to do: "write <file>", "fail" (after writing failed.txt),
+# The prompt says what to do: "write <file>", "copy-image <file>" (the first attached image), "fail" (after writing failed.txt),
 # "quiet-fail" (says why on stdout only), "sleep" (after writing sleeping.txt), "probe <secret file>" (writes probe.txt
 # with what it could reach; see SandboxTest) or anything else (no changes).
 # Sessions are files under .git/fake-sessions (git ignores .git, so they aren't committed).
@@ -31,6 +31,11 @@ if [ -n "$session" ]; then
 fi
 case "$prompt" in
     write\ *) file=$(echo "$prompt" | head -n1 | cut -d' ' -f2); echo "token=$ANTHROPIC_API_KEY" > "$file"; echo "wrote $file" ;;
+    copy-image\ *)
+        # Copies the first attached image (a "- /path" line) to <file>.
+        file=$(echo "$prompt" | head -n1 | cut -d' ' -f2)
+        src=$(printf '%s\n' "$prompt" | grep '^- /' | head -n1 | cut -c3-)
+        cp "$src" "$file" && echo "copied $src" ;;
     fail*) echo "half done" > failed.txt; echo "partial output"; echo "boom" >&2; exit 3 ;;
     sleep*) echo "half done" > sleeping.txt; sleep 30 ;;
     quiet-fail*) echo "Invalid API key · Please run /login"; exit 1 ;;

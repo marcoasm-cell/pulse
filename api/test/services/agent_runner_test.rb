@@ -196,6 +196,23 @@ class AgentRunnerTest < ActiveSupport::TestCase
     assert_equal "add a test", AgentRunner.build_prompt(run, "")
   end
 
+  test "attached images are given to the agent as files outside the clone, and removed afterwards" do
+    png = "\x89PNG\r\n\x1a\nfake".b
+    run = AgentRun.create!(user: @user, project: @project, prompt: "copy-image copy.png", provider: "claude_code",
+      status: "running", image_count: 2)
+    run.images.create!(position: 0, content_type: "image/png", data: png)
+    run.images.create!(position: 1, content_type: "image/jpeg", data: "jpeg".b)
+    dir = AgentRunner.images_dir(run)
+    assert_includes AgentRunner.build_prompt(run, ""), "2 images to these instructions; look at them (read the files)"
+    assert_equal [ "#{dir}/image-1.png", "#{dir}/image-2.jpg" ], AgentRunner.image_paths(run)
+
+    AgentRunner.new(run).run
+    assert run.reload.completed?, run.error
+    assert_equal png, File.binread(@project.dir.join("copy.png"))
+    assert_equal "copy.png", sh(@project.dir.to_s, "show", "--name-only", "--format=", run.commit_sha), "only what the agent wrote"
+    assert_not dir.exist?
+  end
+
   test "commit message uses the first non-empty line" do
     assert_equal "feature: Add login page\n\nPulse run #42",
       AgentRunner.commit_message(AgentRun.new(id: 42, prompt: "\n  Add login page  \nmore detail"))

@@ -8,6 +8,7 @@
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import NewTask from '#lib/NewTask.svelte';
 	import RunItem from '#lib/RunItem.svelte';
+	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
 	import { trackerName } from '#lib/trackers.ts';
 
 	const id = $derived(Number(page.params.id));
@@ -19,6 +20,8 @@
 	const openTasks = $derived(tasks.filter((t) => t.status !== 'done'));
 	const doneCount = $derived(tasks.length - openTasks.length);
 	let prompt = $state('');
+	let images = $state<PromptImage[]>([]);
+	let queueing = $state(false);
 	let error = $state('');
 
 	// Members see the project; only admins assign them.
@@ -119,12 +122,16 @@
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
+		queueing = true;
 		try {
-			await api.createRun({ project_id: id, prompt });
+			await api.createRun({ project_id: id, prompt, images });
 			prompt = '';
+			images = [];
 			await load();
 		} catch (err) {
 			error = message(err);
+		} finally {
+			queueing = false;
 		}
 	}
 
@@ -170,9 +177,8 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <form class="card" onsubmit={submit}>
-	<textarea rows="4" placeholder="What should the agent do?" bind:value={prompt} required
-	></textarea>
-	<button class="primary" disabled={project?.status !== 'ready'}>Queue run</button>
+	<PromptInput rows={4} bind:value={prompt} bind:images required />
+	<button class="primary" disabled={queueing || project?.status !== 'ready'}>Queue run</button>
 </form>
 
 {#if project?.commands.length}

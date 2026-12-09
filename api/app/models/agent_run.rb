@@ -17,6 +17,8 @@ class AgentRun < ApplicationRecord
   belongs_to :parent_run, class_name: "AgentRun", optional: true
   # The Pulse task it works on; its status follows the run (see Task).
   belongs_to :task, optional: true
+  # Attached to the prompt, `image_count` of them; deleted with the run (ON DELETE CASCADE).
+  has_many :images, -> { order(:position) }, class_name: "AgentRunImage"
 
   # Atomically moves up to `limit` queued runs to `running`: the oldest queued
   # run of each ready project that has nothing running. The partial unique index
