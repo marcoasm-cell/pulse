@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, type Chat, type Project } from '#lib/api.ts';
+	import ChatComposer from '#lib/ChatComposer.svelte';
 	import { message, timeAgo } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 
@@ -16,6 +17,7 @@
 		message: ''
 	});
 	let busy = $state(false);
+	let filter = $state('');
 
 	async function load() {
 		try {
@@ -37,8 +39,19 @@
 	const projectName = (id: number | null) =>
 		id === null ? 'General' : (projects.find((p) => p.id === id)?.name ?? `#${id}`);
 
-	async function start(e: SubmitEvent) {
-		e.preventDefault();
+	const shown = $derived.by(() => {
+		const q = filter.trim().toLowerCase();
+		if (!q) return chats;
+		return chats.filter((c) => `${c.title} ${projectName(c.project_id)}`.toLowerCase().includes(q));
+	});
+
+	const suggestions = $derived(
+		form.project_id === null
+			? ['Explain a concept to me', 'Help me write a commit message', 'Review this idea']
+			: ['How is this project structured?', 'Where would I add a new feature?', 'Are there any obvious bugs?']
+	);
+
+	async function start() {
 		busy = true;
 		error = '';
 		try {
@@ -49,119 +62,198 @@
 			busy = false;
 		}
 	}
-
-	// Enter sends, Shift+Enter is a new line.
-	function onkeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-			e.preventDefault();
-			(e.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
-		}
-	}
 </script>
 
-<div class="page-head">
-	<div>
-		<h1>Chat</h1>
+<div class="wrap">
+	<div class="intro">
+		<span class="badge"><Icon name="chat" size={22} /></span>
+		<h1>What can I help with?</h1>
 		<p class="muted">
-			Talk to the agent about a project without starting a run: it reads the code and answers, and
-			changes nothing. Or pick “General” to talk about anything else.
+			Ask the agent about a project: it reads the code and answers, without changing anything. Or
+			pick “General” to talk about anything else.
 		</p>
 	</div>
-</div>
 
-{#if error}<p class="error">{error}</p>{/if}
+	{#if error}<p class="error">{error}</p>{/if}
 
-<form class="card new" onsubmit={start}>
-	<label>
-		Project
-		<select bind:value={form.project_id}>
-			<option value={null}>General (no project)</option>
-			{#each ready as p (p.id)}
-				<option value={p.id}>{p.name}</option>
-			{/each}
-		</select>
-	</label>
-	<textarea
-		rows="3"
+	<ChatComposer
 		bind:value={form.message}
-		required
-		placeholder="Ask about the code, an idea, a bug… (Enter to send, Shift+Enter for a new line)"
-		aria-label="Message"
-		{onkeydown}
-	></textarea>
-	<div class="buttons">
-		<button class="primary" disabled={busy || !form.message.trim()}>
-			<Icon name="chat" size={16} /> Start chat
-		</button>
-	</div>
-</form>
+		placeholder={form.project_id === null ? 'Ask anything…' : `Ask about ${projectName(form.project_id)}…`}
+		{busy}
+		autofocus
+		onsubmit={start}
+	>
+		{#snippet context()}
+			<label class="picker" title="What the chat is about">
+				<Icon name={form.project_id === null ? 'chat' : 'projects'} size={13} />
+				<select bind:value={form.project_id} aria-label="Project">
+					<option value={null}>General</option>
+					{#each ready as p (p.id)}
+						<option value={p.id}>{p.name}</option>
+					{/each}
+				</select>
+			</label>
+		{/snippet}
+	</ChatComposer>
 
-<h2>Conversations</h2>
-<div class="card table-card">
-	<table>
-		<tbody>
-			{#each chats as c (c.id)}
-				<tr>
-					<td>
-						<a class="title" href="/chats/{c.id}">{c.title}</a>
-						{#if c.replying}<span class="pulse-dot" title="The agent is replying"></span>{/if}
-					</td>
-					<td class="muted">{projectName(c.project_id)}</td>
-					<td class="muted when">{timeAgo(c.updated_at)}</td>
-				</tr>
-			{:else}
-				<tr>
-					<td colspan="3" class="muted empty">{loaded ? 'No conversations yet.' : 'Loading…'}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="suggestions">
+		{#each suggestions as s (s)}
+			<button type="button" onclick={() => (form.message = s)}>{s}</button>
+		{/each}
+	</div>
+
+	<div class="list-head">
+		<h2>Recent conversations</h2>
+		{#if chats.length > 5}
+			<input type="search" bind:value={filter} placeholder="Search…" aria-label="Search conversations" />
+		{/if}
+	</div>
+	<ul class="list">
+		{#each shown as c (c.id)}
+			<li>
+				<a href="/chats/{c.id}">
+					<Icon name={c.project_id === null ? 'chat' : 'projects'} size={15} />
+					<span class="title">{c.title}</span>
+					{#if c.replying}<span class="pulse-dot" title="The agent is replying"></span>{/if}
+					<span class="muted project">{projectName(c.project_id)}</span>
+					<span class="muted when">{timeAgo(c.updated_at)}</span>
+				</a>
+			</li>
+		{:else}
+			<li class="muted empty">
+				{#if !loaded}Loading…{:else if filter}No conversation matches.{:else}No conversations yet.{/if}
+			</li>
+		{/each}
+	</ul>
 </div>
 
 <style>
-	.new {
-		display: flex;
-		flex-direction: column;
-		gap: 0.6rem;
-		margin-bottom: 1.5rem;
+	.wrap {
+		max-width: 46rem;
+		margin: 0 auto;
 	}
-	.new label {
-		max-width: 20rem;
+	.intro {
+		text-align: center;
+		margin: 1.5rem 0 1.5rem;
 	}
-	.new textarea {
-		resize: vertical;
-	}
-	.buttons {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 0.5rem;
-	}
-	.buttons button {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-	}
-	h2 {
+	.badge {
+		display: inline-grid;
+		place-items: center;
+		width: 2.8rem;
+		height: 2.8rem;
 		margin-bottom: 0.75rem;
+		border-radius: 12px;
+		background: var(--accent-bg);
+		color: var(--accent);
+	}
+	.intro p {
+		max-width: 34rem;
+		margin: 0.4rem auto 0;
+	}
+	.picker {
+		flex-direction: row;
+		align-items: center;
+		gap: 0.3rem;
+		padding-left: 0.5rem;
+		border-radius: 999px;
+		background: var(--muted-bg);
+		font-weight: 500;
+		font-size: 0.8rem;
+		color: var(--muted);
+	}
+	.picker select {
+		max-width: 14rem;
+		padding: 0.15rem 0.4rem 0.15rem 0;
+		border: none;
+		background: transparent;
+		font-size: 0.8rem;
+		color: var(--text);
+	}
+	.picker select:focus {
+		box-shadow: none;
+	}
+	.suggestions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem;
+		margin: 0.9rem 0 2.5rem;
+	}
+	.suggestions button {
+		padding: 0.3rem 0.75rem;
+		border-radius: 999px;
+		font-size: 0.82rem;
+		color: var(--muted);
+	}
+	.suggestions button:hover {
+		color: var(--text);
+	}
+	.list-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.5rem;
+	}
+	.list-head input {
+		max-width: 14rem;
+		padding: 0.3rem 0.6rem;
+		font-size: 0.85rem;
+	}
+	.list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.list a {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.6rem 0.7rem;
+		border-radius: 8px;
+		color: var(--text);
+		text-decoration: none;
+	}
+	.list a:hover {
+		background: var(--muted-bg);
+	}
+	.list a :global(svg) {
+		flex: none;
+		color: var(--muted);
 	}
 	.title {
-		font-weight: 600;
-		text-decoration: none;
-		overflow-wrap: anywhere;
+		flex: 1;
+		min-width: 0;
+		font-weight: 500;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.pulse-dot {
-		display: inline-block;
-		margin-left: 0.5rem;
-		vertical-align: middle;
 		color: var(--info);
 	}
+	.project,
 	.when {
-		text-align: right;
+		flex: none;
+		font-size: 0.8rem;
 		white-space: nowrap;
+	}
+	.project {
+		max-width: 10rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.when {
+		min-width: 4.5rem;
+		text-align: right;
 	}
 	.empty {
 		text-align: center;
 		padding: 2rem;
+	}
+	@media (max-width: 600px) {
+		.project {
+			display: none;
+		}
 	}
 </style>
