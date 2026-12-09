@@ -70,6 +70,27 @@ class ApiTest < ActionDispatch::IntegrationTest
     get "/api/agent_runs", params: { project_id: project.id, status: "queued", limit: 1 }, headers: auth(token)
     assert_equal 1, response.parsed_body.size
 
+    png = "\x89PNG\r\n\x1a\nfake".b
+    images = [ { content_type: "image/png", data: Base64.strict_encode64(png) }, { data: "data:image/gif;base64,#{Base64.strict_encode64("GIF89a")}" } ]
+    post "/api/agent_runs", params: { project_id: project.id, prompt: "like this", images: }, headers: auth(token), as: :json
+    assert_response :created
+    with_images = response.parsed_body
+    assert_equal 2, with_images["image_count"]
+    assert_not with_images.key?("images")
+    get "/api/agent_runs/#{with_images["id"]}/images/0", headers: auth(token)
+    assert_equal [ png, "image/png" ], [ response.body.b, response.media_type ]
+    get "/api/agent_runs/#{with_images["id"]}/images/1", headers: auth(token)
+    assert_equal "image/gif", response.media_type
+    get "/api/agent_runs/#{with_images["id"]}/images/2", headers: auth(token)
+    assert_response :not_found
+    [ [ { content_type: "text/plain", data: "eA==" } ], [ { content_type: "image/png", data: "not base64!" } ], "x",
+      Array.new(AgentRunImage::MAX_COUNT + 1) { images.first } ].each do |bad|
+      post "/api/agent_runs", params: { project_id: project.id, prompt: "x", images: bad }, headers: auth(token), as: :json
+      assert_response :bad_request
+    end
+    assert_equal 2, AgentRunImage.count, "nothing saved for rejected runs"
+    AgentRun.find(with_images["id"]).destroy!
+
     patch "/api/agent_runs/#{run["id"]}", params: { prompt: "Add logout" }, headers: auth(token), as: :json
     assert_equal "Add logout", response.parsed_body["prompt"]
 

@@ -109,8 +109,9 @@ involved, so no credentials are allowed.
 | POST | `/api/projects/{id}/clone` | retry a failed clone |
 | GET | `/api/projects/{id}/members` | users assigned to the project |
 | PUT/DELETE | `/api/projects/{id}/members/{user_id}` | admins only: assign (`{permission?}`, default `developer`) or unassign a user |
-| GET/POST | `/api/agent_runs` | GET `?project_id=&task_id=&status=&exclude_status=&limit=` (statuses comma-separated); POST `{project_id, prompt, parent_run_id?, task_id?, provider?, model?}`; `task_id` (a Pulse task of the same project) links the run to it |
+| GET/POST | `/api/agent_runs` | GET `?project_id=&task_id=&status=&exclude_status=&limit=` (statuses comma-separated); POST `{project_id, prompt, parent_run_id?, task_id?, provider?, model?, images?}`; `task_id` (a Pulse task of the same project) links the run to it; `images` (`[{content_type, data}]`, base64 or a `data:` URL; PNG, JPEG, GIF or WebP, at most 10 of 10 MB) are given to the agent as files with the prompt |
 | GET/PATCH/DELETE | `/api/agent_runs/{id}` | PATCH `{prompt?, model?}` while queued |
+| GET | `/api/agent_runs/{id}/images/{position}` | an image attached to the run's prompt (`position` from 0, below `image_count`) |
 | GET | `/api/agent_runs/{id}/diff` | what the run changed, read from its commit (nothing is stored): `{commit_sha, url, additions, deletions, files: [{path, old_path, status, additions, deletions, binary, too_large, patch}]}`; `url` is the commit on the repository's site when known; 404 without a commit |
 | POST | `/api/agent_runs/{id}/cancel` | cancels a queued run or kills a running one |
 | POST | `/api/agent_runs/{id}/review` | `{status: "reviewed"\|"rejected"}` on a completed or failed run |

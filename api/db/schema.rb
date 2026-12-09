@@ -10,9 +10,20 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "agent_run_images", force: :cascade do |t|
+    t.bigint "agent_run_id", null: false
+    t.integer "position", null: false
+    t.text "content_type", null: false
+    t.binary "data", null: false
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.index ["agent_run_id", "position"], name: "agent_run_images_agent_run_id_position_key", unique: true
+    t.check_constraint "\"position\" >= 0", name: "agent_run_images_position_check"
+    t.check_constraint "content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])", name: "agent_run_images_content_type_check"
+  end
 
   create_table "agent_runs", force: :cascade do |t|
     t.bigint "user_id", null: false
@@ -35,6 +46,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_000002) do
     t.text "command_name"
     t.text "source_branch"
     t.text "target_branch"
+    t.integer "image_count", default: 0, null: false
     t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
     t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
     t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
@@ -196,6 +208,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_000002) do
     t.unique_constraint ["email"], name: "users_email_key"
   end
 
+  add_foreign_key "agent_run_images", "agent_runs", name: "agent_run_images_agent_run_id_fkey", on_delete: :cascade
   add_foreign_key "agent_runs", "agent_runs", column: "parent_run_id", name: "agent_runs_parent_run_id_fkey", on_delete: :nullify
   add_foreign_key "agent_runs", "projects", name: "agent_runs_project_id_fkey", on_delete: :cascade
   add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify

@@ -39,6 +39,7 @@ Rails.application.routes.draw do
       post "cancel", on: :member
       post "review", on: :member
       get "diff", on: :member
+      get "images/:position" => "agent_runs#image", on: :member, constraints: { position: /\d+/ }
     end
 
     resources :tasks, only: %i[index show update destroy]

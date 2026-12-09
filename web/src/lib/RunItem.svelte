@@ -2,6 +2,7 @@
 	import { api, type AgentRun } from './api';
 	import { duration, firstLine, message, timeAgo } from './format';
 	import Icon from './Icon.svelte';
+	import PromptInput, { type PromptImage } from './PromptInput.svelte';
 	import RunChanges from './RunChanges.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
@@ -11,8 +12,33 @@
 	// The inline prompt for a follow-up run that continues this one.
 	let continuing = $state(false);
 	let followUp = $state('');
+	let followUpImages = $state<PromptImage[]>([]);
 	let busy = $state(false);
 	let error = $state('');
+
+	// The images attached to its prompt, loaded when the details are opened.
+	let imageUrls = $state<string[]>([]);
+	// A primitive, so the periodic refreshes (new `run` objects) don't reload them.
+	const imageCount = $derived(open ? run.image_count : 0);
+	const runId = $derived(run.id);
+	$effect(() => {
+		const id = runId;
+		if (!imageCount) return;
+		let urls: string[] = [];
+		let gone = false;
+		Promise.all(Array.from({ length: imageCount }, (_, i) => api.runImage(id, i)))
+			.then((loaded) => {
+				urls = loaded;
+				if (gone) urls.forEach((u) => URL.revokeObjectURL(u));
+				else imageUrls = loaded;
+			})
+			.catch((err) => (error = message(err)));
+		return () => {
+			gone = true;
+			urls.forEach((u) => URL.revokeObjectURL(u));
+			imageUrls = [];
+		};
+	});
 
 	const pending = $derived(run.status === 'queued' || run.status === 'running');
 	// Command runs (one of the project's commands), terminal sessions and
@@ -42,9 +68,11 @@
 				project_id: run.project_id,
 				prompt,
 				parent_run_id: run.id,
-				task_id: run.task_id ?? undefined
+				task_id: run.task_id ?? undefined,
+				images: followUpImages
 			});
 			followUp = '';
+			followUpImages = [];
 			continuing = false;
 		});
 	}
@@ -120,18 +148,14 @@
 	{#if error}<p class="error">{error}</p>{/if}
 	{#if continuing}
 		<form class="continue fade-up" onsubmit={sendFollowUp}>
-			<!-- svelte-ignore a11y_autofocus -->
-			<textarea
-				rows="3"
+			<PromptInput
 				bind:value={followUp}
+				bind:images={followUpImages}
 				placeholder="Next prompt for #{run.id}…"
-				aria-label="Next prompt"
+				label="Next prompt"
 				autofocus
-				onkeydown={(e) => {
-					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
-					if (e.key === 'Escape') continuing = false;
-				}}
-			></textarea>
+				onescape={() => (continuing = false)}
+			/>
 			<div class="buttons">
 				<button type="button" onclick={() => (continuing = false)}>Cancel</button>
 				<button class="primary" disabled={busy || !followUp.trim()}>Queue run</button>
@@ -141,6 +165,15 @@
 	{#if open}
 		<div class="details fade-up">
 			<pre>{run.prompt}</pre>
+			{#if imageUrls.length}
+				<div class="images">
+					{#each imageUrls as url, i (url)}
+						<a href={url} target="_blank" rel="noreferrer"
+							><img src={url} alt="Image {i + 1} attached to #{run.id}" /></a
+						>
+					{/each}
+				</div>
+			{/if}
 			{#if run.result}<pre>{run.result}</pre>{/if}
 			{#if run.error}<pre class="error">{run.error}</pre>{/if}
 			{#if run.commit_sha}<RunChanges runId={run.id} projectId={run.project_id} />{/if}
@@ -260,11 +293,6 @@
 		flex-direction: column;
 		gap: 0.4rem;
 	}
-	.continue textarea {
-		width: 100%;
-		box-sizing: border-box;
-		resize: vertical;
-	}
 	.continue .buttons {
 		display: flex;
 		justify-content: flex-end;
@@ -272,5 +300,18 @@
 	}
 	.details p {
 		font-size: 0.8rem;
+	}
+	.images {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+		margin: 0.5rem 0;
+	}
+	.images img {
+		display: block;
+		max-width: 12rem;
+		max-height: 8rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
 	}
 </style>

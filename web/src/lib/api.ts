@@ -155,9 +155,18 @@ export interface AgentRun {
   session_id: string | null;
   // The Pulse task it works on.
   task_id: number | null;
+  // Images attached to the prompt; see api.runImage.
+  image_count: number;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export type RunImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+
+export interface RunImageInput {
+  content_type: RunImageType;
+  data: string;
 }
 
 // What a run changed: its commit, read from the project's repository.
@@ -509,7 +518,18 @@ export const api = {
     prompt: string;
     parent_run_id?: number;
     task_id?: number;
+    // Attached to the prompt, data base64 (or a data: URL).
+    images?: RunImageInput[];
   }) => request<AgentRun>("POST", "/agent_runs", r),
+  // An image attached to a run's prompt (position from 0), as a blob: URL to
+  // revoke when done with it.
+  runImage: async (id: number, position: number) => {
+    const res = await fetch(apiUrl(`/api/agent_runs/${id}/images/${position}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
   runDiff: (id: number) => request<RunDiff>("GET", `/agent_runs/${id}/diff`),
   cancelRun: (id: number) =>
     request<AgentRun>("POST", `/agent_runs/${id}/cancel`),

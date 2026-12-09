@@ -13,6 +13,7 @@
 	import { message, timeAgo } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 	import RunItem from '#lib/RunItem.svelte';
+	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import { taskPrompt, taskStatuses } from '#lib/tasks.ts';
 
@@ -30,6 +31,7 @@
 	let saving = $state(false);
 
 	let prompt = $state('');
+	let images = $state<PromptImage[]>([]);
 	let queueing = $state(false);
 
 	async function load() {
@@ -109,7 +111,8 @@
 		queueing = true;
 		error = '';
 		try {
-			await api.createRun({ project_id: task.project_id, prompt, task_id: task.id });
+			await api.createRun({ project_id: task.project_id, prompt, task_id: task.id, images });
+			images = [];
 			await refresh();
 		} catch (err) {
 			error = message(err);
@@ -205,7 +208,7 @@
 
 	<h2>Runs</h2>
 	<form class="card run" onsubmit={queue}>
-		<textarea rows="4" bind:value={prompt} required aria-label="Prompt"></textarea>
+		<PromptInput rows={4} bind:value={prompt} bind:images required placeholder="" />
 		<div class="buttons">
 			{#if project && project.status !== 'ready'}
 				<span class="muted small">The project is {project.status}.</span>
@@ -309,9 +312,6 @@
 		flex-direction: column;
 		gap: 0.5rem;
 		margin-bottom: 1rem;
-	}
-	.run textarea {
-		resize: vertical;
 	}
 	.run .buttons button {
 		display: inline-flex;
