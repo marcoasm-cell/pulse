@@ -226,6 +226,55 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     assert_equal "owners", run.project.git_auth.token
   end
 
+  test "projects can create a new repository on a git host, with main and dev" do
+    gh = GitHost.create!(user: @user, source: "github", name: "personal", token: "t", account: "ana")
+    gl = GitHost.create!(user: @user, source: "gitlab", name: "gl", token: "t", account: "ana")
+    gt = GitHost.create!(user: @user, source: "gitea", name: "cb", base_url: "https://codeberg.org", token: "t", account: "ana")
+    checked = stub_cloner
+    fake("POST api.github.com/user/repos" => [ 201, { full_name: "ana/site", default_branch: "main", clone_url: "https://github.com/ana/site.git" } ],
+      "GET api.github.com/repos/ana/site/git/ref/heads/main" => [ 200, { object: { sha: "abc" } } ],
+      "POST api.github.com/repos/ana/site/git/refs" => [ 201, {} ],
+      "POST gitlab.com/api/v4/projects" => [ 201, { id: 7, default_branch: "main", http_url_to_repo: "https://gitlab.com/ana/api.git" } ],
+      "POST gitlab.com/api/v4/projects/7/repository/branches" => [ 201, {} ],
+      "POST codeberg.org/api/v1/user/repos" => [ 201, { full_name: "ana/docs", default_branch: "main", clone_url: "https://codeberg.org/ana/docs.git" } ],
+      "POST codeberg.org/api/v1/repos/ana/docs/branches" => [ 201, {} ])
+    create = ->(**params) { post "/api/projects", params: { name: "x", create_repo: true, **params }, headers: auth(@token), as: :json }
+
+    create.(repo_name: "site", git_host_id: gh.id)
+    assert_response :accepted
+    assert_equal [ "https://github.com/ana/site.git", "site", gh.id ], response.parsed_body.values_at("repo_url", "repo_name", "git_host_id")
+    requests = Trackers.transport.requests
+    assert_equal({ "name" => "site", "private" => true, "auto_init" => true }, requests[0][:body])
+    assert_equal({ "ref" => "refs/heads/dev", "sha" => "abc" }, requests[2][:body])
+    assert_equal "t", checked.last.token
+
+    create.(repo_name: "api", git_host_id: gl.id, private: false)
+    assert_equal "https://gitlab.com/ana/api.git", response.parsed_body["repo_url"]
+    assert_equal "public", Trackers.transport.requests[-2][:body]["visibility"]
+    assert_equal({ "branch" => "dev", "ref" => "main" }, Trackers.transport.requests.last[:body])
+
+    create.(repo_name: "docs", git_host_id: gt.id)
+    assert_equal "https://codeberg.org/ana/docs.git", response.parsed_body["repo_url"]
+    assert_equal({ "new_branch_name" => "dev", "old_branch_name" => "main" }, Trackers.transport.requests.last[:body])
+
+    # Checked before anything is created.
+    count = Trackers.transport.requests.size
+    create.(repo_name: "site")
+    assert_equal({ "error" => "git_host_id is required to create a repository" }, response.parsed_body)
+    create.(repo_name: "a/b", git_host_id: gh.id)
+    assert_response :bad_request
+    create.(repo_name: "site", git_host_id: gh.id)
+    assert_response :conflict
+    assert_equal count, Trackers.transport.requests.size
+
+    fake("POST api.github.com/user/repos" => [ 422, { message: "name already exists" } ])
+    create.(repo_name: "taken", git_host_id: gh.id)
+    assert_equal({ "error" => "could not create the repository on github.com: HTTP 422; a repository called taken may already exist, or the name isn't allowed" },
+      response.parsed_body)
+  ensure
+    unstub_cloner
+  end
+
   test "creating a project on a host that isn't connected says where to connect it" do
     post "/api/projects", params: { name: "x", repo_url: "https://git.invalid/acme/repo.git" }, headers: auth(@token), as: :json
     assert_response :bad_request

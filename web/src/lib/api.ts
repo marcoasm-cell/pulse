@@ -463,9 +463,15 @@ export const api = {
 
   projects: () => request<Project[]>("GET", "/projects"),
   project: (id: number) => request<Project>("GET", `/projects/${id}`),
+  // Either repo_url, an existing repository, or create_repo with repo_name and
+  // git_host_id: a new repository (with main and dev) in that host's account,
+  // private unless `private` is false.
   createProject: (p: {
     name: string;
-    repo_url: string;
+    repo_url?: string;
+    create_repo?: boolean;
+    repo_name?: string;
+    private?: boolean;
     // Omitted: the only one connected for the repository's host, if any.
     git_host_id?: number | null;
     task_tracker?: TrackerSource;
