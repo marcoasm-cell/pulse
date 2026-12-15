@@ -2,6 +2,7 @@
 	import { api, type Organization } from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
+	import OrgLogo from '#lib/OrgLogo.svelte';
 	import { session } from '#lib/session.svelte.ts';
 
 	let organizations = $state<Organization[]>([]);
@@ -56,13 +57,57 @@
 	async function rename(e: SubmitEvent) {
 		e.preventDefault();
 		const name = editName.trim();
-		if (editing === null || !name || busy) return;
+		const id = editing;
+		if (id === null || !name || busy) return;
+		await save(async () => {
+			const updated = await api.renameOrganization(id, name);
+			editing = null;
+			return updated;
+		});
+	}
+
+	// Logo files picked for an organization; the API takes them as data: URLs.
+	const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+	const MAX_LOGO_BYTES = 1024 * 1024;
+
+	function readAsDataUrl(file: File) {
+		return new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result as string);
+			reader.onerror = () => reject(reader.error);
+			reader.readAsDataURL(file);
+		});
+	}
+
+	async function changeLogo(org: Organization, e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || busy) return;
+		error = '';
+		if (!LOGO_TYPES.includes(file.type)) {
+			error = 'The logo must be a PNG, JPEG, GIF or WebP image.';
+			return;
+		}
+		if (file.size > MAX_LOGO_BYTES) {
+			error = 'The logo can be at most 1 MB.';
+			return;
+		}
+		await save(async () => api.setOrganizationLogo(org.id, await readAsDataUrl(file)));
+	}
+
+	async function removeLogo(org: Organization) {
+		if (!confirm(`Remove the logo of ${org.name}?`)) return;
+		await save(() => api.removeOrganizationLogo(org.id));
+	}
+
+	// Saves a change to an organization and puts the result in the list.
+	async function save(fn: () => Promise<Organization>) {
 		busy = true;
 		error = '';
 		try {
-			const updated = await api.renameOrganization(editing, name);
+			const updated = await fn();
 			organizations = organizations.map((o) => (o.id === updated.id ? updated : o));
-			editing = null;
 			await refreshMe();
 		} catch (err) {
 			error = message(err);
@@ -89,8 +134,8 @@
 	<div>
 		<h1>Organizations</h1>
 		<p class="muted">
-			Everything in Pulse belongs to an organization. You work in one at a time; its admins rename it and
-			manage its users.
+			Everything in Pulse belongs to an organization. You work in one at a time; its admins rename it, set
+			its logo and manage its users.
 		</p>
 	</div>
 </div>
@@ -129,7 +174,7 @@
 							</form>
 						{:else}
 							<span class="name">
-								<Icon name="organization" size={16} />
+								<OrgLogo {org} size={28} />
 								<strong>{org.name}</strong>
 								{#if org.id === currentId}<span class="muted">(current)</span>{/if}
 							</span>
@@ -141,6 +186,20 @@
 							<button disabled={busy} onclick={() => switchTo(org.id)}>Switch</button>
 						{/if}
 						{#if org.role === 'admin' && editing !== org.id}
+							<label class="button upload" class:disabled={busy} title="Change the logo">
+								<Icon name="attach" size={14} /> Logo
+								<input
+									type="file"
+									accept={LOGO_TYPES.join(',')}
+									disabled={busy}
+									onchange={(e) => changeLogo(org, e)}
+								/>
+							</label>
+							{#if org.logo_updated_at}
+								<button title="Remove the logo" disabled={busy} onclick={() => removeLogo(org)}>
+									<Icon name="x" size={14} />
+								</button>
+							{/if}
 							<button title="Rename" disabled={busy} onclick={() => startRename(org)}>
 								<Icon name="edit" size={14} />
 							</button>
@@ -200,6 +259,31 @@
 	}
 	.actions button {
 		padding: 0.35rem 0.5rem;
+	}
+	/* A file picker that looks like the other buttons. */
+	.upload {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.35rem 0.5rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--surface);
+		font-size: 0.85rem;
+		font-weight: 400;
+		vertical-align: middle;
+		cursor: pointer;
+	}
+	.upload:hover {
+		border-color: var(--accent);
+	}
+	.upload.disabled {
+		opacity: 0.6;
+		pointer-events: none;
+	}
+	.upload input {
+		display: none;
 	}
 	.empty {
 		text-align: center;

@@ -12,6 +12,7 @@ class Organization < ApplicationRecord
   has_many :git_hosts
   has_many :integrations
   has_many :chats
+  has_one :logo, class_name: "OrganizationLogo", dependent: :delete
 
   normalizes :name, with: ->(n) { n.to_s.strip }
 
@@ -21,6 +22,19 @@ class Organization < ApplicationRecord
   def self.create_for!(user, name:)
     transaction do
       create!(name:).tap { |org| org.memberships.create!(user:, role: "admin") }
+    end
+  end
+
+  # Sets (`content_type`, `bytes`) or, with nil, removes the logo.
+  def update_logo!(content_type = nil, bytes = nil)
+    transaction do
+      if bytes
+        (logo || build_logo).update!(content_type:, data: bytes, updated_at: Time.current)
+        update!(logo_updated_at: logo.updated_at)
+      else
+        OrganizationLogo.where(organization_id: id).delete_all
+        update!(logo_updated_at: nil)
+      end
     end
   end
 

@@ -20,6 +20,8 @@ export interface Organization {
   id: number;
   name: string;
   role: "admin" | "member";
+  // When its logo last changed; null without one (see api.organizationLogo).
+  logo_updated_at: string | null;
 }
 
 export interface User {
@@ -451,6 +453,19 @@ export const api = {
   // A new token, for working in that organization.
   switchOrganization: (id: number) =>
     request<AuthResponse>("POST", `/organizations/${id}/switch`),
+  // Admins only. `data` is a data: URL (PNG, JPEG, GIF or WebP, up to 1 MB).
+  setOrganizationLogo: (id: number, data: string) =>
+    request<Organization>("PUT", `/organizations/${id}/logo`, { data }),
+  removeOrganizationLogo: (id: number) =>
+    request<Organization>("DELETE", `/organizations/${id}/logo`),
+  // Its logo as a blob: URL to revoke when done with it.
+  organizationLogo: async (id: number) => {
+    const res = await fetch(apiUrl(`/api/organizations/${id}/logo`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
 
   // The current organization's users (admins only).
   users: () => request<User[]>("GET", "/users"),

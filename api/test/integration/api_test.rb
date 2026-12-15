@@ -8,7 +8,7 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_not body["user"].key?("password_hash")
     # In an organization of their own, as its admin.
     org = Organization.last
-    assert_equal [ true, { "id" => org.id, "name" => "Ana", "role" => "admin" } ], body["user"].values_at("admin", "organization")
+    assert_equal [ true, { "id" => org.id, "name" => "Ana", "role" => "admin", "logo_updated_at" => nil } ], body["user"].values_at("admin", "organization")
     assert_equal [ body["user"]["organization"] ], body["user"]["organizations"]
 
     post "/api/auth/register", params: { email: "ANA@example.com", name: "A", password: "password123" }, as: :json

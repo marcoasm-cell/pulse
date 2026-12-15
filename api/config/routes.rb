@@ -20,6 +20,9 @@ Rails.application.routes.draw do
 
     resources :organizations, only: %i[index create update] do
       post "switch", on: :member
+      get "logo", on: :member
+      put "logo", on: :member, action: :update_logo
+      delete "logo", on: :member, action: :destroy_logo
     end
 
     resources :users, only: %i[index show create update destroy]

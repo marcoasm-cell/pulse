@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_15_000002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -142,6 +142,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000001) do
     t.unique_constraint ["slug"], name: "live_apps_slug_key"
   end
 
+  create_table "organization_logos", primary_key: "organization_id", id: :bigint, default: nil, force: :cascade do |t|
+    t.text "content_type", null: false
+    t.binary "data", null: false
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.check_constraint "content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])", name: "organization_logos_content_type_check"
+  end
+
   create_table "organization_members", primary_key: ["organization_id", "user_id"], force: :cascade do |t|
     t.bigint "organization_id", null: false
     t.bigint "user_id", null: false
@@ -156,6 +164,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000001) do
     t.text "name", null: false
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.timestamptz "logo_updated_at"
     t.check_constraint "length(btrim(name)) > 0", name: "organizations_name_check"
   end
 
@@ -246,7 +255,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000001) do
   add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "projects", name: "live_apps_project_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "users", name: "live_apps_user_id_fkey", on_delete: :nullify
-  add_foreign_key "organization_members", "organizations", name: "organization_members_organization_id_fkey", on_delete: :cascade
+  add_foreign_key "organization_logos", "organizations", name: "organization_logos_organization_id_fkey", on_delete: :cascade
+  add_foreign_key "organization_members", "organizations", name:"organization_members_organization_id_fkey", on_delete: :cascade
   add_foreign_key "organization_members", "users", name: "organization_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade
