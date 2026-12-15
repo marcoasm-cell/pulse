@@ -3,19 +3,24 @@
 # repositories on that host. A user can connect several for the same host (e.g.
 # two accounts); each project picks the one it uses.
 class GitHost < ApplicationRecord
+  # Connected in one organization, for its projects only: a user can connect
+  # different accounts (tokens) in each of theirs.
+  belongs_to :organization
   belongs_to :user
   has_many :projects
 
   validates :source, inclusion: { in: GitHosts::SOURCES }
   # What it's shown as, e.g. when a project picks one.
   validates :name, presence: true, length: { maximum: 100 }
-  validates :name, uniqueness: { scope: :user_id, case_sensitive: false }, if: -> { name.present? }
+  validates :name, uniqueness: { scope: %i[organization_id user_id], case_sensitive: false }, if: -> { name.present? }
   validate :base_url_is_https, if: -> { base_url.present? }
   validate :base_url_required, if: -> { GitHosts::SOURCES.include?(source) }
   validate :host_unchanged_while_used, on: :update
 
   # `host[:port]`, kept in sync with base_url: what repository URLs are matched on.
   before_validation { self.host = origin&.delete_prefix("https://") }
+  # Without one, the user's first organization.
+  before_validation(on: :create) { self.organization ||= user&.default_organization }
 
   # Access token, encrypted at rest; never sent back to clients.
   def token
@@ -62,7 +67,7 @@ class GitHost < ApplicationRecord
   end
 
   def as_json(*)
-    { id:, name:, source:, base_url:, host:, account:, has_token: token_encrypted.present?, updated_at: }
+    { id:, organization_id:, name:, source:, base_url:, host:, account:, has_token: token_encrypted.present?, updated_at: }
   end
 
   private

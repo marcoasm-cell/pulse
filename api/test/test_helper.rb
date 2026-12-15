@@ -44,3 +44,18 @@ class ActionDispatch::IntegrationTest
     { "Authorization" => "Bearer #{token}" }
   end
 end
+
+module ActiveSupport
+  class TestCase
+    # Moves a user (or the one with that email) to `organization` (the first
+    # one by default), as a member (or admin) of it only: as if an admin had
+    # added them instead of them registering their own. Tokens issued before
+    # fall back to it.
+    def join(user, organization = Organization.order(:id).first, admin: false)
+      user = User.find_by!(email: user) if user.is_a?(String)
+      OrganizationMember.where(user_id: user.id).delete_all
+      organization.memberships.create!(user:, role: admin ? "admin" : "member")
+      user
+    end
+  end
+end

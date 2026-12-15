@@ -24,7 +24,7 @@
 <div class="page-head">
 	<div>
 		<a href="/users">← Users</a>
-		<h1>New user</h1>
+		<h1>Add user</h1>
 	</div>
 </div>
 

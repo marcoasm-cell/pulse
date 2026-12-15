@@ -21,7 +21,8 @@ class Api::ProjectsController < Api::BaseController
     repo_name = Project.repo_name(url) or bad_request!("can't get a repository name from repo_url")
     taken = "folder '#{repo_name}' is already used by another project"
     conflict!(taken) if Project.repo_name_taken?(repo_name)
-    project = Project.new(user_id: current_user_id, name:, repo_url: url, repo_name:, **task_tracker_params)
+    project = Project.new(organization: current_organization, user_id: current_user_id, name:, repo_url: url,
+      repo_name:, **task_tracker_params)
     project.git_host = params.key?(:git_host_id) ? git_host_param(current_user) : default_git_host(url)
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
 
@@ -104,15 +105,15 @@ class Api::ProjectsController < Api::BaseController
   end
 
   private
-    # The git host named by git_host_id, one of `owner`'s; nil for null.
+    # The git host named by git_host_id, one of `owner`'s in the organization; nil for null.
     def git_host_param(owner)
       id = params[:git_host_id].presence or return
-      owner.git_hosts.find_by(id:) or bad_request!("git host #{id} not found")
+      owner.git_hosts.find_by(id:, organization_id: current_organization.id) or bad_request!("git host #{id} not found")
     end
 
-    # The user's only connection for the repository's host, if any.
+    # The user's only connection in the organization for the repository's host, if any.
     def default_git_host(url)
-      hosts = GitHosts.for_url(current_user, url).to_a
+      hosts = GitHosts.for_url(current_user, current_organization, url).to_a
       if hosts.many?
         bad_request!("#{hosts.first.host} has #{hosts.size} git hosts connected; choose one with git_host_id")
       end
@@ -137,7 +138,7 @@ class Api::ProjectsController < Api::BaseController
 
     def managed_project
       current_projects.find(params[:id]).tap do |project|
-        forbidden!("only the owner or an admin can change this project") unless current_user.manages?(project)
+        forbidden!("only the owner or an admin can change this project") unless project.user_id == current_user_id || admin?
       end
     end
 end

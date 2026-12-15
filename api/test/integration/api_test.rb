@@ -6,6 +6,10 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert body["token"].present?
     assert_equal "ana@example.com", body["user"]["email"]
     assert_not body["user"].key?("password_hash")
+    # In an organization of their own, as its admin.
+    org = Organization.last
+    assert_equal [ true, { "id" => org.id, "name" => "Ana", "role" => "admin" } ], body["user"].values_at("admin", "organization")
+    assert_equal [ body["user"]["organization"] ], body["user"]["organizations"]
 
     post "/api/auth/register", params: { email: "ANA@example.com", name: "A", password: "password123" }, as: :json
     assert_response :conflict
@@ -156,9 +160,10 @@ class ApiTest < ActionDispatch::IntegrationTest
 
   test "admins manage users" do
     admin = register["token"]
-    assert User.last.admin?
+    assert User.last.admin_of?(Organization.last)
     member = register(email: "bo@example.com")["token"]
-    assert_not User.last.admin?
+    join("bo@example.com")
+    assert_not User.last.admin_of?(Organization.first)
 
     get "/api/users", headers: auth(member)
     assert_response :forbidden
@@ -183,6 +188,25 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert User.find(cy["id"]).password_matches?("newpassword")
     patch "/api/users/#{User.find_by(email: "ana@example.com").id}", params: { admin: false }, headers: auth(admin), as: :json
     assert_response :bad_request
+
+    # Existing accounts are just added; their account only changes if every
+    # organization they're in is one the admin manages.
+    other = User.register!(email: "di@example.com", name: "Di", password: "password123")
+    post "/api/users", params: { email: "di@example.com" }, headers: auth(admin), as: :json
+    assert_response :created
+    assert_equal [ other.id, false ], response.parsed_body.values_at("id", "admin")
+    post "/api/users", params: { email: "di@example.com" }, headers: auth(admin), as: :json
+    assert_response :conflict
+    patch "/api/users/#{other.id}", params: { name: "Diana" }, headers: auth(admin), as: :json
+    assert_response :forbidden
+    patch "/api/users/#{other.id}", params: { admin: true }, headers: auth(admin), as: :json
+    assert_equal true, response.parsed_body["admin"]
+
+    delete "/api/users/#{other.id}", headers: auth(admin)
+    assert_response :no_content
+    assert_not Organization.first.member?(other)
+    get "/api/users/#{other.id}", headers: auth(admin)
+    assert_response :not_found
   end
 
   test "users only see their own projects and runs" do
@@ -201,11 +225,11 @@ class ApiTest < ActionDispatch::IntegrationTest
 
   test "admins see every project and assign users to them" do
     admin = register["token"]
-    owner = User.register!(email: "bo@example.com", name: "Bo", password: "password123")
+    owner = join(User.register!(email: "bo@example.com", name: "Bo", password: "password123"))
     project = Project.create!(user: owner, name: "Repo", repo_url: "git@host:org/repo.git", repo_name: "repo", status: "ready")
     run = AgentRun.create!(user: owner, project:, prompt: "x", provider: "claude_code")
     member = register(email: "cy@example.com")["token"]
-    cy = User.last
+    cy = join(User.last)
 
     get "/api/projects", headers: auth(admin)
     assert_equal [ project.id ], response.parsed_body.pluck("id")

@@ -51,6 +51,6 @@ class Task < ApplicationRecord
 
   private
     def assignee_sees_project
-      errors.add(:assignee, "can't see this project") unless Project.visible_to(assignee).exists?(id: project_id)
+      errors.add(:assignee, "can't see this project") unless project.visible_to?(assignee)
     end
 end

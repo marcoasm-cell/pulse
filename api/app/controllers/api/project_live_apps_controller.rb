@@ -1,6 +1,6 @@
 # A project's live app (see LiveApps): anyone who sees the project starts,
-# stops and opens it, while the sandbox is on; only admins without it, since
-# the app would then run as Pulse itself.
+# stops and opens it, while the sandbox is on; only the server's admins
+# (superadmin) without it, since the app would then run as Pulse itself.
 class Api::ProjectLiveAppsController < Api::BaseController
   before_action :set_project
 
@@ -11,8 +11,8 @@ class Api::ProjectLiveAppsController < Api::BaseController
 
   # POST → 202: starts the app, or restarts it on the latest dev.
   def create
-    unless Sandbox.enabled? || current_user.admin?
-      forbidden!("live apps need the sandbox ([sandbox] in the config); without it only admins can start one")
+    unless Sandbox.enabled? || current_user.superadmin?
+      forbidden!("live apps need the sandbox ([sandbox] in the config); without it only server admins can start one")
     end
 
     LiveApps.start(@project, current_user)

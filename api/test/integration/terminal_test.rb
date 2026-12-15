@@ -48,10 +48,11 @@ class TerminalTest < ActionDispatch::IntegrationTest
     assert_nil TerminalSession.take(body["ticket"])
   end
 
-  test "without the sandbox only admins open one; never on other people's projects" do
+  test "without the sandbox only server admins open one; never on other people's projects" do
     member = register(email: "cy@example.com")["token"]
-    ProjectMember.create!(project: @project, user: User.last, permission: "developer")
-    assert_equal({ "error" => "the terminal needs the sandbox ([sandbox] in the config); without it only admins can open one" },
+    # Even an admin of the project's organization.
+    ProjectMember.create!(project: @project, user: join(User.last, admin: true), permission: "developer")
+    assert_equal({ "error" => "the terminal needs the sandbox ([sandbox] in the config); without it only server admins can open one" },
       open_terminal(member))
     assert_response :forbidden
 

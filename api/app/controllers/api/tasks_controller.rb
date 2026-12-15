@@ -9,7 +9,7 @@ class Api::TasksController < Api::BaseController
   # that aren't done, whoever they're assigned to.
   def index
     sources = params[:source].to_s.split(",").presence
-    integrations = current_user.integrations.order(:source)
+    integrations = current_integrations.order(:source)
     integrations = integrations.where(source: sources) if sources
     clients = integrations.map(&:client)
 
@@ -49,7 +49,7 @@ class Api::TasksController < Api::BaseController
   # The creator, the project's owner or an admin; its runs are kept.
   def destroy
     task = current_tasks.find(params[:id])
-    unless task.creator_id == current_user_id || current_user.manages?(task.project)
+    unless task.creator_id == current_user_id || task.project.user_id == current_user_id || admin?
       forbidden!("only the task's creator, the project's owner or an admin can delete it")
     end
     task.destroy!

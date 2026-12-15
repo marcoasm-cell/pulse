@@ -13,15 +13,33 @@ export type RunStatus =
   | "rejected";
 export type Provider = "claude_code" | "gemini";
 
+// One of the user's organizations, with their role in it. Everything in Pulse
+// (users, projects, git hosts, trackers, chats) belongs to one; the user works
+// in one at a time, the one their token is for (see api.switchOrganization).
+export interface Organization {
+  id: number;
+  name: string;
+  role: "admin" | "member";
+}
+
 export interface User {
   id: number;
   email: string;
   name: string;
+  // An admin of the current organization: sees every project and manages its users.
   admin: boolean;
+  // The server's admin: opens terminals and live apps without the sandbox.
+  superadmin: boolean;
   created_at: string;
   updated_at: string;
+  // Only for the logged-in user (api.me, login): the organization they work
+  // in and every one they can switch to.
+  organization?: Organization | null;
+  organizations?: Organization[];
 }
 
+// Adding an email that already has an account just adds them to the
+// organization: name and password are only needed for new accounts.
 export interface UserInput {
   email: string;
   name: string;
@@ -411,8 +429,9 @@ async function request<T>(
 export const api = {
   login: (email: string, password: string) =>
     request<AuthResponse>("POST", "/auth/login", { email, password }),
-  register: (email: string, name: string, password: string) =>
-    request<AuthResponse>("POST", "/auth/register", { email, name, password }),
+  // The user starts in an organization of their own (named after them without one).
+  register: (email: string, name: string, password: string, organization?: string) =>
+    request<AuthResponse>("POST", "/auth/register", { email, name, password, organization }),
   me: () => request<User>("GET", "/me"),
   updateMe: (u: {
     name?: string;
@@ -423,11 +442,24 @@ export const api = {
   updateSettings: (s: SettingsInput) =>
     request<Settings>("PUT", "/me/settings", s),
 
+  organizations: () => request<Organization[]>("GET", "/organizations"),
+  // The user becomes its admin.
+  createOrganization: (name: string) =>
+    request<Organization>("POST", "/organizations", { name }),
+  renameOrganization: (id: number, name: string) =>
+    request<Organization>("PATCH", `/organizations/${id}`, { name }),
+  // A new token, for working in that organization.
+  switchOrganization: (id: number) =>
+    request<AuthResponse>("POST", `/organizations/${id}/switch`),
+
+  // The current organization's users (admins only).
   users: () => request<User[]>("GET", "/users"),
   user: (id: number) => request<User>("GET", `/users/${id}`),
   createUser: (u: UserInput) => request<User>("POST", "/users", u),
   updateUser: (id: number, u: Partial<UserInput>) =>
     request<User>("PATCH", `/users/${id}`, u),
+  // Removes them from the current organization; their account is kept.
+  removeUser: (id: number) => request<void>("DELETE", `/users/${id}`),
 
   projects: () => request<Project[]>("GET", "/projects"),
   project: (id: number) => request<Project>("GET", `/projects/${id}`),

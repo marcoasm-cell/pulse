@@ -24,23 +24,30 @@
 </script>
 
 <form class="card" onsubmit={submit}>
-	<label>Name <input bind:value={form.name} required /></label>
+	{#if !editing}
+		<p class="muted hint">
+			Someone who already has a Pulse account is just added to this organization by their email;
+			name and password are only needed for new accounts.
+		</p>
+	{/if}
 	<label>Email <input type="email" bind:value={form.email} required /></label>
+	<label>Name <input bind:value={form.name} required={editing} /></label>
 	<label>
 		{editing ? 'New password' : 'Password'}
 		<input
 			type="password"
 			bind:value={form.password}
-			required={!editing}
 			minlength="6"
-			placeholder={editing ? 'Leave empty to keep the current one' : 'At least 8 characters'}
+			placeholder={editing ? 'Leave empty to keep the current one' : 'At least 6 characters'}
 			autocomplete="new-password"
 		/>
 	</label>
-	<label class="check"><input type="checkbox" bind:checked={form.admin} /> Admin (sees every project and manages users)</label>
+	<label class="check">
+		<input type="checkbox" bind:checked={form.admin} /> Admin of this organization (sees every project and manages users)
+	</label>
 	<div class="buttons">
 		<a class="button" href="/users">Cancel</a>
-		<button class="primary" disabled={busy}>{editing ? 'Save changes' : 'Create user'}</button>
+		<button class="primary" disabled={busy}>{editing ? 'Save changes' : 'Add user'}</button>
 	</div>
 </form>
 
@@ -51,6 +58,10 @@
 		gap: 1rem;
 		max-width: 32rem;
 		padding: 1.5rem;
+	}
+	.hint {
+		margin: 0;
+		font-size: 0.85rem;
 	}
 	.buttons {
 		display: flex;

@@ -18,7 +18,11 @@ Rails.application.routes.draw do
       delete "git_hosts/:id" => "git_hosts#destroy"
     end
 
-    resources :users, only: %i[index show create update]
+    resources :organizations, only: %i[index create update] do
+      post "switch", on: :member
+    end
+
+    resources :users, only: %i[index show create update destroy]
 
     resources :projects, only: %i[index show create update destroy] do
       post "clone", on: :member, action: :reclone

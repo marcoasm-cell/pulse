@@ -19,12 +19,20 @@
 		);
 	});
 
+	// Only what changed: the account (name, email, password) of someone who is
+	// also in organizations you don't manage can't be changed here, their role can.
 	async function save(u: UserInput) {
+		if (!user) return;
 		busy = true;
 		error = '';
+		const changes: Partial<UserInput> = {};
+		if (u.name !== user.name) changes.name = u.name;
+		if (u.email !== user.email) changes.email = u.email;
+		if (u.password) changes.password = u.password;
+		if (u.admin !== user.admin) changes.admin = u.admin;
 		try {
-			const updated = await api.updateUser(id, u);
-			if (updated.id === session.user?.id) session.setUser(updated);
+			const updated = await api.updateUser(id, changes);
+			if (updated.id === session.user?.id) session.setUser(await api.me());
 			goto('/users');
 		} catch (err) {
 			error = message(err);

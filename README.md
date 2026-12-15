@@ -74,9 +74,18 @@ user's (`<sandbox homes_dir>/chats-user-<id>-workspace`).
 
 ## API
 
-All `/api` routes except auth need `Authorization: Bearer <token>`. Admins see every
-project; other users only see the projects they own or are assigned to, and those
-projects' agent runs. Only the owner or an admin can rename, re-clone or delete a project.
+All `/api` routes except auth need `Authorization: Bearer <token>`.
+
+Everything belongs to an **organization**: its users, projects (and their runs, tasks and
+live apps), and each user's git hosts, tracker connections and chats in it, so the tokens
+used depend on the organization. Users can be in several, as `admin` or `member`, and work
+in one at a time: the one their token is for (their first one by default; switch with
+`POST /api/organizations/{id}/switch`). `admin` in the user JSON is the role in the
+current organization. Its admins see every project in it and manage its users; other
+users only see the projects they own or are assigned to, and those projects' agent runs.
+Only the owner or an admin can rename, re-clone or delete a project. `superadmin` (the
+first user to register; existing admins when upgrading) are the server's admins: the only
+ones who open terminals and live apps without the sandbox.
 
 The desktop and mobile apps call the API from their own origin (`tauri://localhost`,
 `http(s)://tauri.localhost`, `capacitor://localhost`, `http(s)://localhost`), which CORS
@@ -85,24 +94,28 @@ involved, so no credentials are allowed.
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/auth/register` | `{email, name, password}` → `{token, user}` |
+| POST | `/api/auth/register` | `{email, name, password, organization?}` → `{token, user}`; the user starts as the admin of a new organization (named `organization`, their name without it) |
 | POST | `/api/auth/login` | `{email, password}` → `{token, user}` |
-| GET/PATCH | `/api/me` | profile; PATCH `{name?, current_password?, new_password?}` |
+| GET/PATCH | `/api/me` | profile, with `organization` (the current one, `{id, name, role}`) and `organizations` (all of theirs); PATCH `{name?, current_password?, new_password?}` |
+| GET/POST | `/api/organizations` | the user's organizations, `[{id, name, role}]`; POST `{name}` creates one, with the user as its admin |
+| PATCH | `/api/organizations/{id}` | its admins only: `{name}` |
+| POST | `/api/organizations/{id}/switch` | → `{token, user}`: a token for working in that organization |
 | GET/PUT | `/api/me/settings` | `{provider: "claude_code"\|"gemini", model?, token?, clear_token?}`; the token is never returned, only `has_token` |
 | GET/POST | `/api/me/git_hosts` | connected git hosts, any number, several for the same host too (e.g. two accounts): `{id, name, source, base_url, host, account, has_token}`; tokens are never returned. POST `{source: "github"\|"gitlab"\|"gitea", name?, base_url?, token}` (`name` is what it's shown as, unique per user; the token's account without one) checks the token against the host first (400 if it fails); `base_url` is the instance for self-hosted ones (e.g. `https://git.company.com`, required for `gitea`), empty for github.com / gitlab.com |
 | PATCH/DELETE | `/api/me/git_hosts/{id}` | PATCH `{name?, base_url?, token?}` (an empty token keeps the saved one; `base_url` can't move it to another host while projects use it); DELETE disconnects it (409 while projects use it) |
 | GET | `/api/me/integrations` | connected trackers: `{source, base_url, username, account, has_token}`; tokens are never returned |
 | PUT/DELETE | `/api/me/integrations/{source}` | connect/update or disconnect a tracker (`jira`, `trello`, `openproject`, `github`, `gitlab`, `linear`); PUT `{base_url?, username?, token?}` checks the credentials first (400 if they fail); `token` is required the first time |
 | GET | `/api/me/integrations/{source}/projects` | the tracker's projects (Jira projects, Trello boards, OpenProject projects, GitHub/GitLab repositories, Linear teams) as `[{id, name}]`, loaded live, to link pulse projects to |
-| GET | `/api/users`, `/api/users/{id}` | admins only: profiles (no password hash) |
-| POST | `/api/users` | admins only: `{email, name, password, admin?}`; the first user to register is an admin |
-| PATCH | `/api/users/{id}` | admins only: `{email?, name?, password?, admin?}`; admins can't remove their own admin flag |
+| GET | `/api/users`, `/api/users/{id}` | admins only: the organization's users (no password hash), `admin` being their role in it |
+| POST | `/api/users` | admins only: `{email, name?, password?, admin?}` adds a user to the organization: an existing account by its email (409 if already in it), otherwise a new one (`name` and `password` required) |
+| PATCH | `/api/users/{id}` | admins only: `{email?, name?, password?, admin?}`; admins can't remove their own admin flag; `email`, `name` and `password` only for users who aren't in organizations the admin doesn't manage (403) |
+| DELETE | `/api/users/{id}` | admins only: removes the user from the organization and its projects; the account is kept |
 | GET/POST | `/api/projects` | POST `{name, repo_url, git_host_id?, task_tracker?, task_tracker_id?}` → 202, clones in background; `git_host_id` is the git host whose token it uses (omitted: the only one connected for the repo's host, 400 if there are several; `null`: none); 400 if the repo isn't reachable, 409 if its folder name is taken |
 | PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, databases?, live_setup?, live_start?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `databases` its temporary databases, `["postgres", "mysql"]` or either, the first being `DATABASE_URL` (needs the sandbox); `live_setup` and `live_start` how its live app starts (see Live apps); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
 | GET/DELETE | `/api/projects/{id}` | DELETE removes the clone and its agent runs (refused while one is in progress) |
 | POST | `/api/projects/{id}/commands/{name}/run` | anyone who sees the project queues one of its commands → 201 with a run of `kind: "command"` (`command_name`, its command line in `prompt`, no provider). It runs like an agent run (one at a time per project, on the latest `dev`, in the sandbox) but with no token, its output and errors together in `result`, and everything it changed thrown away (ignored files are kept); it isn't reviewed, edited or continued |
-| POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only admins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
-| GET/POST/DELETE | `/api/projects/{id}/live` | the project's live app (see Live apps): `{status: "starting"\|"running"\|"stopped"\|"failed", url, enabled, configured, port, commit_sha, error, log, started_at, stopped_at, user_id}`; `enabled` is whether live apps are on, `configured` whether the project has a `live_start`; `log` its output (setup, start, the app's). POST → 202 starts it on the latest `dev`, or restarts it (409 when it's off, not configured, the project isn't cloned or `max_apps` are running); DELETE stops it. Anyone who sees the project while the sandbox is on; only admins without it |
+| POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only superadmins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
+| GET/POST/DELETE | `/api/projects/{id}/live` | the project's live app (see Live apps): `{status: "starting"\|"running"\|"stopped"\|"failed", url, enabled, configured, port, commit_sha, error, log, started_at, stopped_at, user_id}`; `enabled` is whether live apps are on, `configured` whether the project has a `live_start`; `log` its output (setup, start, the app's). POST → 202 starts it on the latest `dev`, or restarts it (409 when it's off, not configured, the project isn't cloned or `max_apps` are running); DELETE stops it. Anyone who sees the project while the sandbox is on; only superadmins without it |
 | POST | `/api/projects/{id}/live/open` | `{url}`: a link to the running app that signs the browser in, one use, valid for a minute (409 when it isn't running) |
 | POST | `/api/projects/{id}/promote` | `{to, from?}` promotes a branch → 201 with a run of `kind: "promote"` (`source_branch`, `target_branch`, no provider): `to` is `staging` (from `dev`) or `main` (from `staging`, the default, or `dev`). Queued and run like any other run (one at a time per project); it brings `to` up to `from` on the remote: creates it if missing, fast-forwards it when it can, and otherwise pushes a merge commit (authored like run commits). Conflicts or a `to` that moves meanwhile fail without pushing anything. `result` says what happened, with the commits promoted. Anyone who sees the project promotes to `staging`; only the owner or an admin to `main` |
 | GET | `/api/projects/{id}/tree`, `/api/projects/{id}/file` | the repository, read-only, from git (never the working copy): `?path=&ref=`, `ref` a commit SHA (e.g. a run's) or empty for `dev` as last fetched. tree → `{sha, path, entries: [{name, path, type: "dir"\|"file"\|"symlink"\|"submodule", size}]}`; file → `{sha, path, type, size, binary, too_large, content}` (no content for binary files or over 1 MB; a symlink's is its target) |

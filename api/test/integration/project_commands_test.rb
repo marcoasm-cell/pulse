@@ -53,7 +53,7 @@ class ProjectCommandsTest < ActionDispatch::IntegrationTest
 
     # Members run them, but only owners and admins change them.
     member = register(email: "cy@example.com")["token"]
-    ProjectMember.create!(project: @project, user: User.last, permission: "developer")
+    ProjectMember.create!(project: @project, user: join(User.last), permission: "developer")
     set_commands([], token: member)
     assert_response :forbidden
     assert_equal "bin/rails test", run_command("test", token: member)["prompt"]

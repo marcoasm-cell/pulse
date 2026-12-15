@@ -1,6 +1,7 @@
 class Api::MeController < Api::BaseController
+  # The user, with the organization they work in and those they can switch to.
   def show
-    render json: current_user
+    render json: me_json(current_user, current_organization_or_nil)
   end
 
   # PATCH {name?, current_password?, new_password?}
@@ -14,7 +15,7 @@ class Api::MeController < Api::BaseController
     name = string_param(:name)
     user.name = name if name.present?
     user.save!
-    render json: user
+    render json: me_json(user, current_organization_or_nil)
   end
 
   def settings
@@ -22,8 +23,9 @@ class Api::MeController < Api::BaseController
   end
 
   # PUT {provider?, model?, token?, clear_token?}
-  # An empty model clears it; the token is never sent back. Git credentials are
-  # per host: see GitHostsController.
+  # An empty model clears it; the token is never sent back. The provider token
+  # is the user's own, in every organization; git and tracker credentials are
+  # per organization: see GitHostsController and IntegrationsController.
   def update_settings
     s = current_user.settings
     if (provider = params[:provider])

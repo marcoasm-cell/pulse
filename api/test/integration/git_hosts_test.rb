@@ -157,10 +157,15 @@ class GitHostsTest < ActionDispatch::IntegrationTest
     end
     bruno = User.register!(email: "bruno@example.com", name: "B", password: "password123")
     other = Project.new(user: bruno, name: "x", repo_url: "https://github.com/acme/app.git", repo_name: "x", git_host: gh)
-    assert_equal [ "Git host must be one of the project owner's" ], other.tap(&:validate).errors.full_messages
+    assert_equal [ "Git host must be one of the project owner's in its organization" ], other.tap(&:validate).errors.full_messages
+    # Nor one of the owner's in another organization.
+    elsewhere = Organization.create_for!(@user, name: "Elsewhere")
+    other = Project.new(organization: elsewhere, user: @user, name: "x", repo_url: "https://github.com/acme/app.git", repo_name: "x", git_host: gh)
+    assert_equal [ "Git host must be one of the project owner's in its organization" ], other.tap(&:validate).errors.full_messages
 
-    assert_equal [ gh ], GitHosts.for_url(@user, "https://GitHub.com/acme/app.git").to_a
-    assert_empty GitHosts.for_url(@user, "git@github.com:acme/app.git")
+    assert_equal [ gh ], GitHosts.for_url(@user, gh.organization, "https://GitHub.com/acme/app.git").to_a
+    assert_empty GitHosts.for_url(@user, elsewhere, "https://GitHub.com/acme/app.git")
+    assert_empty GitHosts.for_url(@user, gh.organization, "git@github.com:acme/app.git")
   end
 
   test "projects are created and switched between git hosts" do

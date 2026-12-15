@@ -25,6 +25,8 @@
 	let mode = $state<'login' | 'register'>('login');
 	let email = $state('');
 	let name = $state('');
+	// The organization a new account starts in (their name without one).
+	let organization = $state('');
 	let password = $state('');
 	let error = $state('');
 	let busy = $state(false);
@@ -43,7 +45,7 @@
 			const auth =
 				mode === 'login'
 					? await api.login(email, password)
-					: await api.register(email, name, password);
+					: await api.register(email, name, password, organization.trim() || undefined);
 			session.set(auth);
 			goto('/');
 		} catch (err) {
@@ -77,6 +79,7 @@
 	<input type="email" placeholder="Email" bind:value={email} required />
 	{#if mode === 'register'}
 		<input placeholder="Name" bind:value={name} required />
+		<input placeholder="Organization (optional)" bind:value={organization} maxlength="100" />
 	{/if}
 	<input type="password" placeholder="Password" bind:value={password} required minlength="6" />
 	{#if error}<p class="error">{error}</p>{/if}

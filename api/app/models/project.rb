@@ -22,6 +22,7 @@ class Project < ApplicationRecord
 
   enum :status, %w[cloning ready failed].index_by(&:itself)
 
+  belongs_to :organization
   belongs_to :user
   # Whose token clones, pulls and pushes the repository (see #git_auth).
   belongs_to :git_host, optional: true
@@ -39,11 +40,23 @@ class Project < ApplicationRecord
   validate :databases_are_valid
   validates :live_setup, :live_start, length: { maximum: MAX_LIVE_COMMAND_LENGTH }
 
-  # Admins see every project; everyone else the ones they own or are assigned to.
-  def self.visible_to(user)
-    return all if user.admin?
+  # Without one, the owner's first organization.
+  before_validation(on: :create) { self.organization ||= user&.default_organization }
 
-    where(user_id: user.id).or(where(id: ProjectMember.where(user_id: user.id).select(:project_id)))
+  # The organization's projects `user` sees: all of them for its admins; for
+  # its other members the ones they own or are assigned to; none for others.
+  def self.visible_to(user, organization)
+    return none unless organization
+
+    projects = where(organization_id: organization.id)
+    membership = user.organization_memberships.find_by(organization_id: organization.id) or return none
+    return projects if membership.admin?
+
+    projects.where(user_id: user.id).or(projects.where(id: ProjectMember.where(user_id: user.id).select(:project_id)))
+  end
+
+  def visible_to?(user)
+    Project.visible_to(user, organization).exists?(id:)
   end
 
   # The repository name from its URL, e.g. `git@github.com:org/api.git` → `api`.
@@ -126,8 +139,8 @@ class Project < ApplicationRecord
     end
 
     def git_host_matches_repository
-      if git_host.user_id != user_id
-        errors.add(:git_host, "must be one of the project owner's")
+      if git_host.user_id != user_id || git_host.organization_id != organization_id
+        errors.add(:git_host, "must be one of the project owner's in its organization")
       elsif GitHosts.origin(repo_url) != git_host.origin
         errors.add(:git_host, "is for #{git_host.host}, not this repository's host")
       end
