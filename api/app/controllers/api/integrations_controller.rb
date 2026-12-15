@@ -1,7 +1,8 @@
-# The current user's connections to task trackers (`/api/me/integrations`).
+# The current user's connections to task trackers in the current organization
+# (`/api/me/integrations`): each organization has its own, with its own token.
 class Api::IntegrationsController < Api::BaseController
   def index
-    render json: current_user.integrations.order(:source)
+    render json: current_integrations.order(:source)
   end
 
   # PUT {base_url?, username?, token?}: connects or updates a tracker. The token
@@ -10,7 +11,7 @@ class Api::IntegrationsController < Api::BaseController
     source = params[:source]
     bad_request!("source must be one of: #{Trackers::SOURCES.join(", ")}") unless Trackers::SOURCES.include?(source)
 
-    integration = current_user.integrations.find_or_initialize_by(source:)
+    integration = current_integrations.find_or_initialize_by(source:)
     integration.base_url = string_param(:base_url).presence&.delete_suffix("/") if params.key?(:base_url)
     integration.username = string_param(:username).presence if params.key?(:username)
     if (token = string_param(:token).presence)
@@ -32,14 +33,14 @@ class Api::IntegrationsController < Api::BaseController
   # GET → [{id, name}]: the tracker's projects, loaded live, to link pulse
   # projects to (see Project#task_tracker).
   def projects
-    integration = current_user.integrations.find_by!(source: params[:source])
+    integration = current_integrations.find_by!(source: params[:source])
     render json: integration.client.projects
   rescue Trackers::Error => e
     bad_request!("could not load #{integration.source} projects: #{e.message}")
   end
 
   def destroy
-    current_user.integrations.find_by!(source: params[:source]).destroy!
+    current_integrations.find_by!(source: params[:source]).destroy!
     head :no_content
   end
 end

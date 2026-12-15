@@ -9,6 +9,7 @@ class Chat < ApplicationRecord
   # (Sandbox only needs an `id` for its home and a `dir`).
   Workspace = Data.define(:id, :dir)
 
+  belongs_to :organization
   belongs_to :user
   belongs_to :project, optional: true
   has_many :messages, -> { order(:id) }, class_name: "ChatMessage", dependent: :delete_all
@@ -17,11 +18,18 @@ class Chat < ApplicationRecord
 
   validates :title, presence: true, length: { maximum: MAX_TITLE_LENGTH }
   validates :provider, inclusion: { in: UserSettings::PROVIDERS }
+  validate :project_in_organization, if: :project
 
-  # Its own chats: the general ones and those in the projects the user can still see.
-  def self.visible_to(user)
-    mine = where(user_id: user.id)
-    mine.where(project_id: nil).or(mine.where(project_id: Project.visible_to(user).select(:id)))
+  # Without one, the project's, or for a general chat the user's first.
+  before_validation(on: :create) { self.organization ||= project&.organization || user&.default_organization }
+
+  # Its own chats in the organization: the general ones and those in the
+  # projects the user can still see.
+  def self.visible_to(user, organization)
+    return none unless organization
+
+    mine = where(user_id: user.id, organization_id: organization.id)
+    mine.where(project_id: nil).or(mine.where(project_id: Project.visible_to(user, organization).select(:id)))
   end
 
   # A title from the first line of the first message.
@@ -64,11 +72,16 @@ class Chat < ApplicationRecord
   # With `messages: true`, its messages too.
   def as_json(options = nil)
     json = {
-      id:, user_id:, project_id:, title:, provider:, model:, session_id:,
+      id:, organization_id:, user_id:, project_id:, title:, provider:, model:, session_id:,
       replying: messages.loaded? ? messages.any?(&:pending?) : messages.pending.exists?,
       created_at:, updated_at:
     }
     json[:messages] = messages.map(&:as_json) if options&.dig(:messages)
     json
   end
+
+  private
+    def project_in_organization
+      errors.add(:project, "is in another organization") if project.organization_id != organization_id
+    end
 end

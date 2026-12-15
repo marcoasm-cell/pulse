@@ -12,8 +12,9 @@ class PulseTasksTest < ActionDispatch::IntegrationTest
     response.parsed_body
   end
 
+  # A member of the admin's organization, on none of its projects.
   def as_user(email)
-    User.register!(email:, name: email.split("@").first.capitalize, password: "password123")
+    join(User.register!(email:, name: email.split("@").first.capitalize, password: "password123"))
     post "/api/auth/login", params: { email:, password: "password123" }, as: :json
     response.parsed_body["token"]
   end

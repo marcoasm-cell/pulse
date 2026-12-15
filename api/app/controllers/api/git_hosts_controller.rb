@@ -1,8 +1,10 @@
-# The current user's git host credentials (`/api/me/git_hosts`): any number,
-# several for the same host too. Each project uses the one it's linked to.
+# The current user's git host credentials in the current organization
+# (`/api/me/git_hosts`): any number, several for the same host too. Each
+# project uses the one it's linked to, so which token is used depends on the
+# organization the project is in.
 class Api::GitHostsController < Api::BaseController
   def index
-    render json: current_user.git_hosts.order(Arel.sql("lower(name)"), :id)
+    render json: current_git_hosts.order(Arel.sql("lower(name)"), :id)
   end
 
   # POST {source, name?, base_url?, token}: connects a host. base_url is the
@@ -12,17 +14,17 @@ class Api::GitHostsController < Api::BaseController
     source = params[:source]
     bad_request!("source must be one of: #{GitHosts::SOURCES.join(", ")}") unless GitHosts::SOURCES.include?(source)
 
-    save(current_user.git_hosts.new(source:), status: :created)
+    save(current_git_hosts.new(source:, organization: current_organization), status: :created)
   end
 
   # PATCH {name?, base_url?, token?}: changes a connection; an empty token keeps the saved one.
   def update
-    save(current_user.git_hosts.find(params[:id]), status: :ok)
+    save(current_git_hosts.find(params[:id]), status: :ok)
   end
 
   # 409 while projects use it: they'd lose access to their repository.
   def destroy
-    git_host = current_user.git_hosts.find(params[:id])
+    git_host = current_git_hosts.find(params[:id])
     if (names = git_host.projects.order(:name).pluck(:name)).any?
       conflict!("used by #{names.join(", ")}; link #{names.one? ? "it" : "them"} to another git host first")
     end

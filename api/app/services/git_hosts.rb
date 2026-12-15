@@ -15,11 +15,11 @@ module GitHosts
     CLIENTS.fetch(git_host.source).new(git_host)
   end
 
-  # The user's connections that can be used for a repository URL: those on its
-  # host. None for SSH URLs (they use the server's keys).
-  def for_url(user, url)
+  # The user's connections in the organization that can be used for a
+  # repository URL: those on its host. None for SSH URLs (they use the server's keys).
+  def for_url(user, organization, url)
     origin = origin(url) or return GitHost.none
-    user.git_hosts.where(host: origin.delete_prefix("https://")).order(:id)
+    user.git_hosts.where(organization_id: organization.id, host: origin.delete_prefix("https://")).order(:id)
   end
 
   # The public hosts whose kind is known without a connection.

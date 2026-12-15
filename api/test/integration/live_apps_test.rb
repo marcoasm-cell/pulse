@@ -97,7 +97,7 @@ class LiveAppsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "it needs a start command, and only admins start one without the sandbox" do
+  test "it needs a start command, and only server admins start one without the sandbox" do
     assert_equal false, state["configured"]
     assert_equal [ "stopped", "http://repo-#{@project.repo_name[5, 8]}-web.live.test" ], state.values_at("status", "url")
     assert_equal({ "error" => "set the project's live start command first (Edit → Live app)" }, start)
@@ -105,8 +105,8 @@ class LiveAppsTest < ActionDispatch::IntegrationTest
 
     update(live_start: "true")
     member = register(email: "cy@example.com")["token"]
-    ProjectMember.create!(project: @project, user: User.last, permission: "developer")
-    assert_equal({ "error" => "live apps need the sandbox ([sandbox] in the config); without it only admins can start one" },
+    ProjectMember.create!(project: @project, user: join(User.last, admin: true), permission: "developer")
+    assert_equal({ "error" => "live apps need the sandbox ([sandbox] in the config); without it only server admins can start one" },
       start(token: member))
     assert_response :forbidden
   end

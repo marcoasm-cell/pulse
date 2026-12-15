@@ -37,7 +37,7 @@ class Api::ChatsController < Api::BaseController
     bad_request!("provider must be one of: #{UserSettings::PROVIDERS.join(", ")}") unless UserSettings::PROVIDERS.include?(provider)
     model = string_param(:model).presence || (settings.model if provider == settings.provider)
 
-    chat = Chat.create!(user_id: current_user_id, project:, title: Chat.title_for(text), provider:, model:)
+    chat = Chat.create!(organization: current_organization, user_id: current_user_id, project:, title: Chat.title_for(text), provider:, model:)
     chat.ask!(text)
     render json: chat_json(chat.reload), status: :created
   end
@@ -86,7 +86,7 @@ class Api::ChatsController < Api::BaseController
 
   private
     def current_chats
-      Chat.visible_to(current_user)
+      Chat.visible_to(current_user, current_organization)
     end
 
     def chat_json(chat)

@@ -11,20 +11,38 @@ class Api::ProjectsController < Api::BaseController
   # the repository is reachable, then clones it in the background. git_host_id
   # is the connection whose token it uses; without it, the one connected for the
   # repository's host (when there's exactly one), and null for none.
+  #
+  # With create_repo: true, repo_name and git_host_id instead of repo_url, it
+  # first creates a new repository called repo_name in that git host's account
+  # (private unless private is false), with `main` and `dev` branches.
   def create
     name = params.require(:name).to_s.strip
-    url = params.require(:repo_url).to_s.strip
     bad_request!("name is required") if name.empty?
-    unless url.start_with?("https://", "ssh://", "git@")
-      bad_request!("repo_url must be an https://, ssh:// or git@ URL")
+    new_repo = ActiveModel::Type::Boolean.new.cast(params[:create_repo])
+    if new_repo
+      git_host = git_host_param(current_user) or bad_request!("git_host_id is required to create a repository")
+      repo_name = params.require(:repo_name).to_s.strip
+      unless Project.repo_name(repo_name) == repo_name
+        bad_request!("repo_name can only have letters, digits and _.- and can't start with a dot")
+      end
+      # Where it will be, to validate the project before creating anything.
+      url = "#{git_host.origin}/#{git_host.account}/#{repo_name}.git"
+    else
+      url = params.require(:repo_url).to_s.strip
+      unless url.start_with?("https://", "ssh://", "git@")
+        bad_request!("repo_url must be an https://, ssh:// or git@ URL")
+      end
+      repo_name = Project.repo_name(url) or bad_request!("can't get a repository name from repo_url")
     end
-    repo_name = Project.repo_name(url) or bad_request!("can't get a repository name from repo_url")
     taken = "folder '#{repo_name}' is already used by another project"
     conflict!(taken) if Project.repo_name_taken?(repo_name)
-    project = Project.new(user_id: current_user_id, name:, repo_url: url, repo_name:, **task_tracker_params)
-    project.git_host = params.key?(:git_host_id) ? git_host_param(current_user) : default_git_host(url)
+    project = Project.new(organization: current_organization, user_id: current_user_id, name:, repo_url: url,
+      repo_name:, **task_tracker_params)
+    # git_host is only set (and required) for a new repository.
+    project.git_host = git_host || (params.key?(:git_host_id) ? git_host_param(current_user) : default_git_host(url))
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
 
+    project.repo_url = create_repo!(project.git_host, repo_name) if new_repo
     check_access!(project)
 
     begin
@@ -104,19 +122,30 @@ class Api::ProjectsController < Api::BaseController
   end
 
   private
-    # The git host named by git_host_id, one of `owner`'s; nil for null.
+    # The git host named by git_host_id, one of `owner`'s in the organization; nil for null.
     def git_host_param(owner)
       id = params[:git_host_id].presence or return
-      owner.git_hosts.find_by(id:) or bad_request!("git host #{id} not found")
+      owner.git_hosts.find_by(id:, organization_id: current_organization.id) or bad_request!("git host #{id} not found")
     end
 
-    # The user's only connection for the repository's host, if any.
+    # The user's only connection in the organization for the repository's host, if any.
     def default_git_host(url)
-      hosts = GitHosts.for_url(current_user, url).to_a
+      hosts = GitHosts.for_url(current_user, current_organization, url).to_a
       if hosts.many?
         bad_request!("#{hosts.first.host} has #{hosts.size} git hosts connected; choose one with git_host_id")
       end
       hosts.first
+    end
+
+    # Creates the repository on the git host; its HTTPS clone URL.
+    def create_repo!(git_host, repo_name)
+      keep_private = ActiveModel::Type::Boolean.new.cast(params.fetch(:private, true)) != false
+      url = git_host.client.create_repo(repo_name, private: keep_private)
+      bad_request!("#{git_host.host} didn't return the new repository's URL") unless GitHosts.origin(url) == git_host.origin
+
+      url
+    rescue Trackers::Error => e
+      bad_request!("could not create the repository on #{git_host.host}: #{e.message}")
     end
 
     # Checks the project's credentials reach the repository (and that it has a
@@ -137,7 +166,7 @@ class Api::ProjectsController < Api::BaseController
 
     def managed_project
       current_projects.find(params[:id]).tap do |project|
-        forbidden!("only the owner or an admin can change this project") unless current_user.manages?(project)
+        forbidden!("only the owner or an admin can change this project") unless project.user_id == current_user_id || admin?
       end
     end
 end

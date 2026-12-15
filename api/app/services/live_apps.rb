@@ -124,7 +124,7 @@ module LiveApps
     return false unless data["p"] == app.project_id
 
     user = User.find_by(id: data["u"]) or return false
-    Project.visible_to(user).exists?(id: app.project_id)
+    app.project.visible_to?(user)
   rescue ArgumentError
     false
   end

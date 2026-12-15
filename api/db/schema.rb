@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_15_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -81,6 +81,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.text "session_id"
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.bigint "organization_id", null: false
+    t.index ["organization_id", "user_id"], name: "chats_organization_idx"
     t.index ["project_id"], name: "chats_project_idx"
     t.index ["user_id", "updated_at"], name: "chats_user_idx", order: { updated_at: :desc }
     t.check_constraint "length(btrim(title)) > 0", name: "chats_title_check"
@@ -99,8 +101,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.text "name", null: false
     t.text "author_name"
     t.text "author_email"
-    t.index "user_id, lower(name)", name: "git_hosts_user_name_key", unique: true
-    t.index ["user_id", "host"], name: "git_hosts_user_host_idx"
+    t.bigint "organization_id", null: false
+    t.index "organization_id, user_id, lower(name)", name: "git_hosts_org_user_name_key", unique: true
+    t.index ["organization_id", "user_id", "host"], name: "git_hosts_org_user_host_idx"
     t.check_constraint "source = ANY (ARRAY['github'::text, 'gitlab'::text, 'gitea'::text])", name: "git_hosts_source_check"
   end
 
@@ -113,9 +116,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.text "account"
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.bigint "organization_id", null: false
 
     t.check_constraint "source = ANY (ARRAY['jira'::text, 'trello'::text, 'openproject'::text, 'github'::text, 'gitlab'::text, 'linear'::text])", name: "integrations_source_check"
-    t.unique_constraint ["user_id", "source"], name: "integrations_user_id_source_key"
+    t.unique_constraint ["organization_id", "user_id", "source"], name: "integrations_org_user_source_key"
   end
 
   create_table "live_apps", force: :cascade do |t|
@@ -136,6 +140,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.check_constraint "status = ANY (ARRAY['starting'::text, 'running'::text, 'stopped'::text, 'failed'::text])", name: "live_apps_status_check"
     t.unique_constraint ["project_id"], name: "live_apps_project_id_key"
     t.unique_constraint ["slug"], name: "live_apps_slug_key"
+  end
+
+  create_table "organization_members", primary_key: ["organization_id", "user_id"], force: :cascade do |t|
+    t.bigint "organization_id", null: false
+    t.bigint "user_id", null: false
+    t.text "role", default: "member", null: false
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.index ["user_id"], name: "organization_members_user_idx"
+    t.check_constraint "role = ANY (ARRAY['admin'::text, 'member'::text])", name: "organization_members_role_check"
+  end
+
+  create_table "organizations", force: :cascade do |t|
+    t.text "name", null: false
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+    t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.check_constraint "length(btrim(name)) > 0", name: "organizations_name_check"
   end
 
   create_table "project_members", primary_key: ["project_id", "user_id"], force: :cascade do |t|
@@ -165,7 +186,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.text "databases", default: [], null: false, array: true
     t.text "live_setup"
     t.text "live_start"
+    t.bigint "organization_id", null: false
     t.index ["git_host_id"], name: "projects_git_host_idx"
+    t.index ["organization_id"], name: "projects_organization_idx"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true
     t.index ["user_id"], name: "projects_user_idx"
     t.check_constraint "(task_tracker IS NULL) = (task_tracker_id IS NULL)", name: "projects_task_tracker_link_check"
@@ -203,7 +226,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
     t.text "password_hash", null: false
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
-    t.boolean "admin", default: false, null: false
+    t.boolean "superadmin", default: false, null: false
 
     t.unique_constraint ["email"], name: "users_email_key"
   end
@@ -214,15 +237,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_000001) do
   add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify
   add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
   add_foreign_key "chat_messages", "chats", name: "chat_messages_chat_id_fkey", on_delete: :cascade
+  add_foreign_key "chats", "organizations", name: "chats_organization_id_fkey", on_delete: :cascade
   add_foreign_key "chats", "projects", name: "chats_project_id_fkey", on_delete: :cascade
   add_foreign_key "chats", "users", name: "chats_user_id_fkey", on_delete: :cascade
+  add_foreign_key "git_hosts", "organizations", name: "git_hosts_organization_id_fkey", on_delete: :cascade
   add_foreign_key "git_hosts", "users", name: "git_hosts_user_id_fkey", on_delete: :cascade
+  add_foreign_key "integrations", "organizations", name: "integrations_organization_id_fkey", on_delete: :cascade
   add_foreign_key "integrations", "users", name: "integrations_user_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "projects", name: "live_apps_project_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "users", name: "live_apps_user_id_fkey", on_delete: :nullify
+  add_foreign_key "organization_members", "organizations", name: "organization_members_organization_id_fkey", on_delete: :cascade
+  add_foreign_key "organization_members", "users", name: "organization_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "projects", "git_hosts", name: "projects_git_host_id_fkey", on_delete: :nullify
+  add_foreign_key "projects", "organizations", name: "projects_organization_id_fkey", on_delete: :cascade
   add_foreign_key "projects", "users", name: "projects_user_id_fkey", on_delete: :cascade
   add_foreign_key "tasks", "projects", name: "tasks_project_id_fkey", on_delete: :cascade
   add_foreign_key "tasks", "users", column: "assignee_id", name: "tasks_assignee_id_fkey", on_delete: :nullify

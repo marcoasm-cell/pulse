@@ -11,7 +11,11 @@
 	import AddGitHost from '#lib/AddGitHost.svelte';
 	import { gitHostService } from '#lib/gitHosts.ts';
 	import IntegrationCard from '#lib/IntegrationCard.svelte';
+	import { session } from '#lib/session.svelte.ts';
 	import { trackers } from '#lib/trackers.ts';
+
+	// Git hosts and trackers are connected per organization.
+	const orgName = $derived(session.user?.organization?.name ?? 'this organization');
 
 	const providers: { id: Provider; name: string; hint: string }[] = [
 		{ id: 'claude_code', name: 'Claude Code', hint: 'Anthropic API key or Claude OAuth token' },
@@ -127,7 +131,8 @@
 		<p class="muted">
 			Tokens for HTTPS repositories, with push access: github.com, gitlab.com and your own servers. Connect
 			several for the same host to use different accounts; each project picks one on its repository's host, so
-			a token is never sent to another host. SSH URLs use the server's keys instead.
+			a token is never sent to another host. SSH URLs use the server's keys instead. These are for the
+			projects in <strong>{orgName}</strong>; each of your organizations has its own.
 		</p>
 		<ul>
 			{#each hosts as h (h.id)}
@@ -151,7 +156,7 @@
 		<h2>Task trackers</h2>
 		<p class="muted">
 			Connect the trackers you work in to see the tasks assigned to you on the Tasks page. Credentials are
-			checked when you save them.
+			checked when you save them, and kept for <strong>{orgName}</strong> only.
 		</p>
 		<ul>
 			{#each trackers as t (t.source)}

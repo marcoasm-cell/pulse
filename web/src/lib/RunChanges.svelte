@@ -13,8 +13,12 @@
 	let diff = $state<RunDiff | null>(null);
 	let error = $state('');
 
+	// The parent passes `run.id` of a `run` object the periodic refreshes replace,
+	// so the prop is re-read each time; a derived only changes when the id does,
+	// so the diff isn't cleared and reloaded on every refresh.
+	const currentId = $derived(runId);
 	$effect(() => {
-		const id = runId;
+		const id = currentId;
 		diff = null;
 		error = '';
 		api.runDiff(id).then(

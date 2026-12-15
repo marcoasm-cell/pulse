@@ -7,17 +7,39 @@ class User < ApplicationRecord
   has_many :integrations
   has_many :git_hosts
   has_many :project_memberships, class_name: "ProjectMember"
+  has_many :organization_memberships, class_name: "OrganizationMember"
+  has_many :organizations, through: :organization_memberships
 
-  # Owners and admins rename, re-clone and delete projects.
-  def manages?(project)
-    admin? || project.user_id == id
+  # Whether they're an admin of `organization`.
+  def admin_of?(organization)
+    organization.present? && organization_memberships.exists?(organization_id: organization.id, role: "admin")
   end
 
-  # Creates the user together with their default settings. The first user is an admin.
-  def self.register!(email:, name:, password:, admin: !exists?)
+  # Owners and the organization's admins rename, re-clone and delete projects.
+  def manages?(project)
+    project.user_id == id || admin_of?(project.organization)
+  end
+
+  # Creates the user together with their default settings, as a member (or
+  # admin) of `organization`; without one, in an organization of their own,
+  # named `organization_name` (their name by default), as its admin. The first
+  # user is also the server's admin (`superadmin`): the only kind that runs
+  # terminals and live apps without the sandbox.
+  def self.register!(email:, name:, password:, organization: nil, admin: false, organization_name: nil)
     transaction do
-      create!(email:, name:, admin:, password_hash: hash_password(password)).tap(&:create_settings!)
+      user = create!(email:, name:, superadmin: !exists?, password_hash: hash_password(password)).tap(&:create_settings!)
+      if organization
+        organization.memberships.create!(user:, role: admin ? "admin" : "member")
+      else
+        Organization.create_for!(user, name: organization_name.presence || name)
+      end
+      user
     end
+  end
+
+  # The organization they work in when none is chosen: the first they joined.
+  def default_organization
+    organization_memberships.order(:created_at, :organization_id).first&.organization
   end
 
   def self.hash_password(password)

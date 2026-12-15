@@ -122,7 +122,7 @@ class ProjectPromotionsTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "main can be promoted from staging or dev, not main" }, promote("main", from: "main"))
 
     member = register(email: "cy@example.com")["token"]
-    ProjectMember.create!(project: @project, user: User.last, permission: "developer")
+    ProjectMember.create!(project: @project, user: join(User.last), permission: "developer")
     promote("staging", token: member)
     assert_response :created
     assert_equal({ "error" => "only the owner or an admin can promote to main" }, promote("main", token: member))

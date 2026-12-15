@@ -1,7 +1,7 @@
 // Logged-in session, persisted in localStorage so a reload keeps you signed in.
 
 import { goto } from '$app/navigation';
-import { configure, type AuthResponse, type User } from './api';
+import { api, configure, type AuthResponse, type User } from './api';
 
 const KEY = 'pulse.session';
 
@@ -30,6 +30,12 @@ export const session = {
 	// Refreshes the stored profile, e.g. after the admin flag changed.
 	setUser(user: User) {
 		if (current) this.set({ ...current, user });
+	},
+	// Works in another of the user's organizations: a token for it, then the
+	// app reloads from the dashboard, since everything shown was the other's.
+	async switchOrganization(id: number) {
+		this.set(await api.switchOrganization(id));
+		location.assign('/');
 	},
 	clear() {
 		current = null;

@@ -1,11 +1,44 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { initials } from './format';
+	import { api } from './api';
+	import { initials, message } from './format';
 	import Icon from './Icon.svelte';
 	import { session } from './session.svelte';
 
 	let open = $state(false);
 	let root = $state<HTMLElement>();
+	let switching = $state(false);
+	let error = $state('');
+
+	const organization = $derived(session.user?.organization ?? null);
+	const organizations = $derived(session.user?.organizations ?? []);
+
+	// Switching reloads the app in the other organization.
+	async function switchTo(id: number) {
+		if (switching || id === organization?.id) return;
+		switching = true;
+		error = '';
+		try {
+			await session.switchOrganization(id);
+		} catch (err) {
+			error = message(err);
+			switching = false;
+		}
+	}
+
+	async function createOrganization() {
+		const name = prompt('Name of the new organization')?.trim();
+		if (!name) return;
+		switching = true;
+		error = '';
+		try {
+			const created = await api.createOrganization(name);
+			await session.switchOrganization(created.id);
+		} catch (err) {
+			error = message(err);
+			switching = false;
+		}
+	}
 
 	// Close when navigating, clicking elsewhere or pressing Escape.
 	$effect(() => {
@@ -32,7 +65,7 @@
 			<span class="avatar">{initials(session.user.name)}</span>
 			<span class="who">
 				<strong>{session.user.name}</strong>
-				<span class="muted">{session.user.email}</span>
+				<span class="muted">{organization?.name ?? session.user.email}</span>
 			</span>
 			<span class="chevron"><Icon name="chevron" size={14} /></span>
 		</button>
@@ -43,6 +76,27 @@
 					<strong>{session.user.name}</strong>
 					<span class="muted">{session.user.email}</span>
 				</div>
+				<span class="label">Organizations</span>
+				{#each organizations as org (org.id)}
+					<button
+						role="menuitemradio"
+						aria-checked={org.id === organization?.id}
+						class="org"
+						class:current={org.id === organization?.id}
+						disabled={switching}
+						onclick={() => switchTo(org.id)}
+					>
+						<Icon name="organization" size={16} />
+						<span class="org-name">{org.name}</span>
+						{#if org.role === 'admin'}<span class="tag">admin</span>{/if}
+						{#if org.id === organization?.id}<span class="tick"><Icon name="check" size={14} /></span>{/if}
+					</button>
+				{/each}
+				<button role="menuitem" disabled={switching} onclick={createOrganization}>
+					<Icon name="plus" size={16} /> New organization
+				</button>
+				{#if error}<span class="err">{error}</span>{/if}
+				<hr />
 				<a role="menuitem" href="/profile"><Icon name="user" size={16} /> Profile</a>
 				<a role="menuitem" href="/settings"><Icon name="settings" size={16} /> Settings</a>
 				<hr />
@@ -151,6 +205,44 @@
 	.menu a:hover,
 	.menu button:hover {
 		background: var(--muted-bg);
+	}
+	.menu button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.label {
+		padding: 0.3rem 0.6rem 0.2rem;
+		color: var(--muted);
+		font-size: 0.7rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+	}
+	.org-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu .org.current {
+		font-weight: 600;
+	}
+	.tag {
+		font-size: 0.7rem;
+		padding: 0 0.4rem;
+		border-radius: 999px;
+		background: var(--muted-bg);
+		color: var(--muted);
+	}
+	.tick {
+		display: inline-flex;
+		color: var(--accent);
+	}
+	.err {
+		padding: 0.3rem 0.6rem;
+		color: var(--err);
+		font-size: 0.8rem;
 	}
 	.menu .out {
 		color: var(--err);
