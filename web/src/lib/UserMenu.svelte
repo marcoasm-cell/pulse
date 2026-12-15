@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api } from './api';
 	import { initials, message } from './format';
 	import Icon from './Icon.svelte';
 	import { session } from './session.svelte';
@@ -20,20 +19,6 @@
 		error = '';
 		try {
 			await session.switchOrganization(id);
-		} catch (err) {
-			error = message(err);
-			switching = false;
-		}
-	}
-
-	async function createOrganization() {
-		const name = prompt('Name of the new organization')?.trim();
-		if (!name) return;
-		switching = true;
-		error = '';
-		try {
-			const created = await api.createOrganization(name);
-			await session.switchOrganization(created.id);
 		} catch (err) {
 			error = message(err);
 			switching = false;
@@ -92,9 +77,6 @@
 						{#if org.id === organization?.id}<span class="tick"><Icon name="check" size={14} /></span>{/if}
 					</button>
 				{/each}
-				<button role="menuitem" disabled={switching} onclick={createOrganization}>
-					<Icon name="plus" size={16} /> New organization
-				</button>
 				{#if error}<span class="err">{error}</span>{/if}
 				<hr />
 				<a role="menuitem" href="/profile"><Icon name="user" size={16} /> Profile</a>
