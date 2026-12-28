@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -203,6 +203,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_000002) do
     t.text "languages_command"
     t.text "dependencies_command"
     t.text "setup_fingerprint"
+    t.boolean "live_public", default: false, null: false
     t.index ["git_host_id"], name: "projects_git_host_idx"
     t.index ["organization_id"], name: "projects_organization_idx"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true
@@ -263,7 +264,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_000002) do
   add_foreign_key "live_apps", "projects", name: "live_apps_project_id_fkey", on_delete: :cascade
   add_foreign_key "live_apps", "users", name: "live_apps_user_id_fkey", on_delete: :nullify
   add_foreign_key "organization_logos", "organizations", name: "organization_logos_organization_id_fkey", on_delete: :cascade
-  add_foreign_key "organization_members", "organizations", name:"organization_members_organization_id_fkey", on_delete: :cascade
+  add_foreign_key "organization_members", "organizations", name: "organization_members_organization_id_fkey", on_delete: :cascade
   add_foreign_key "organization_members", "users", name: "organization_members_user_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "projects", name: "project_members_project_id_fkey", on_delete: :cascade
   add_foreign_key "project_members", "users", name: "project_members_user_id_fkey", on_delete: :cascade

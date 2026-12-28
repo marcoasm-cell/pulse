@@ -66,16 +66,21 @@
 	});
 </script>
 
-{#if app?.enabled && (app.configured || manages)}
+{#if app && (manages || (app.enabled && app.configured))}
 	<section class="card live">
 		<div class="head">
 			<strong>Live app</strong>
-			{#if app.configured}<StatusBadge status={app.status} />{/if}
+			{#if app.enabled && app.configured}<StatusBadge status={app.status} />{/if}
 			{#if app.url && active}
-				<span class="muted url">{app.url.replace(/^https?:\/\//, '')}</span>
+				{#if project.live_public}
+					<a class="url" href={app.url} target="_blank" rel="noopener noreferrer">{app.url.replace(/^https?:\/\//, '')}</a>
+					<span class="muted url">public</span>
+				{:else}
+					<span class="muted url">{app.url.replace(/^https?:\/\//, '')}</span>
+				{/if}
 			{/if}
 			<div class="actions">
-				{#if app.configured}
+				{#if app.enabled && app.configured}
 					{#if app.status === 'running'}
 						<button type="button" class="primary" onclick={open}><Icon name="external" size={14} /> Open</button>
 					{/if}
@@ -101,7 +106,12 @@
 				{/if}
 			</div>
 		</div>
-		{#if !app.configured}
+		{#if !app.enabled}
+			<p class="muted hint">
+				Live apps are off on this server: its administrator has to set <code>domain</code> under
+				<code>[live]</code> in Pulse's config and restart it.
+			</p>
+		{:else if !app.configured}
 			<p class="muted hint">
 				Run this project's dev on the server, at its own address: set how it starts in
 				<a href="/projects/{project.id}/edit">Edit</a>.

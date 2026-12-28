@@ -204,6 +204,40 @@ class LiveAppsTest < ActionDispatch::IntegrationTest
     assert_equal "stopped after 0.02 minutes without requests", @project.live_app.error
   end
 
+  test "a public app is open to anyone with the address, until it's private again" do
+    Pulse.settings.instance_variable_set(:@live, @live.with(idle_minutes: 0.02))
+    serve
+    assert_equal false, update(live_start: "exec ruby #{SERVER}")["live_public"]
+    assert_equal true, update(live_public: true)["live_public"]
+    start
+    wait_for_status("running")
+    assert_equal "200", request(:get, "/").code
+    sleep 2.5
+    assert @project.reload.live_app.running?, "it isn't stopped for being idle"
+
+    update(live_public: false)
+    assert_equal "401", request(:get, "/").code
+    wait_for_status("stopped")
+  end
+
+  test "public apps that were up start again with Pulse, others don't" do
+    update(live_start: "exec ruby #{SERVER}")
+    start
+    wait_for_status("running")
+    LiveApps.stop_all
+    wait_for_status("stopped")
+    LiveApps.resume_public
+    assert @project.reload.live_app.stopped?, "private"
+
+    update(live_public: true)
+    LiveApps.resume_public
+    wait_for_status("running")
+    delete "/api/projects/#{@project.id}/live", headers: auth(@token)
+    wait_for_status("stopped")
+    LiveApps.resume_public
+    assert @project.reload.live_app.stopped?, "someone stopped it"
+  end
+
   test "at most max_apps run at once" do
     Pulse.settings.instance_variable_set(:@live, @live.with(max_apps: 1))
     other = Project.create!(user: @admin, name: "Other", repo_url: @url, repo_name: "other-#{SecureRandom.hex(4)}", status: "ready")

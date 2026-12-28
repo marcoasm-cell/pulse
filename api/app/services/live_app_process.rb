@@ -174,10 +174,15 @@ class LiveAppProcess
           return finish("failed", "exited (#{exit_status})")
         elsif @stop.set?
           return finish("stopped", @stop_error)
-        elsif idle > 0 && @connections.value <= 0 && monotonic - @last_request > idle
+        elsif idle > 0 && @connections.value <= 0 && monotonic - @last_request > idle && !public?
           return finish("stopped", "stopped after #{settings.idle_minutes} minutes without requests")
         end
       end
+    end
+
+    # As it is now: it can change while the app runs.
+    def public?
+      Project.where(id: @project.id).pick(:live_public)
     end
 
     def exit_status

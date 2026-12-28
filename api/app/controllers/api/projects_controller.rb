@@ -55,10 +55,11 @@ class Api::ProjectsController < Api::BaseController
   end
 
   # PATCH {name?, git_host_id?, commands?, verify_command?, databases?,
-  # live_setup?, live_start?, task_tracker?, task_tracker_id?}: verify_command is
+  # live_setup?, live_start?, live_public?, task_tracker?, task_tracker_id?}: verify_command is
   # run on an agent's changes before they're pushed; commands ([{name, command}]) replaces the
   # project's commands; databases (["postgres", "mysql"]) its temporary
-  # databases; live_setup and live_start how its live app starts. Renames the
+  # databases; live_setup and live_start how its live app starts, and
+  # live_public whether anyone with its address gets in. Renames the
   # project, switches the git host it uses (one of the owner's, checked against
   # the repository; null for none) and/or links it to a tracker project; a null
   # or empty task_tracker unlinks it.
@@ -85,6 +86,9 @@ class Api::ProjectsController < Api::BaseController
     project.verify_command = params[:verify_command] if params.key?(:verify_command)
     project.live_setup = params[:live_setup] if params.key?(:live_setup)
     project.live_start = params[:live_start] if params.key?(:live_start)
+    if params.key?(:live_public)
+      project.live_public = ActiveModel::Type::Boolean.new.cast(params[:live_public]) || false
+    end
     project.assign_attributes(task_tracker_params) if params.key?(:task_tracker)
     bad_request!(project.errors.full_messages.to_sentence) unless project.valid?
     check_access!(project) if project.git_host_id_changed?

@@ -103,6 +103,8 @@ export interface Project {
   // must listen on $PORT. No live app without live_start.
   live_setup: string | null;
   live_start: string | null;
+  // Anyone with its address gets in, without a Pulse account.
+  live_public: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -149,6 +151,7 @@ export interface ProjectInput {
   databases?: DatabaseEngine[];
   live_setup?: string | null;
   live_start?: string | null;
+  live_public?: boolean;
   git_host_id?: number | null;
   task_tracker?: TrackerSource | null;
   task_tracker_id?: string | null;

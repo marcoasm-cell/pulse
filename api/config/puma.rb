@@ -16,7 +16,7 @@ plugin :tmp_restart if ENV.fetch("RAILS_ENV", "development") == "development"
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
 
 # Live apps: whatever a previous process ran is gone; this one's stop with it.
-after_booted { Rails.application.executor.wrap { LiveApps.reset! } }
+after_booted { Rails.application.executor.wrap { LiveApps.reset!; LiveApps.resume_public } }
 # Chat replies a previous process was writing are gone too.
 after_booted { Rails.application.executor.wrap { ChatMessage.fail_orphaned } }
 after_stopped { LiveApps.stop_all }
