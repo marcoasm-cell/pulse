@@ -11,6 +11,10 @@
 # Browsers get in with a cookie on the app's host: POST .../live/open gives a
 # one-use link, valid TICKET_TTL seconds, that sets it. The app is on another
 # origin than Pulse, so its code never sees Pulse's session.
+#
+# A project's app can be public (Project#live_public): anyone with the address
+# gets in, so it isn't stopped for being idle and it's started again after
+# Pulse restarts.
 module LiveApps
   class Error < StandardError; end
 
@@ -18,6 +22,10 @@ module LiveApps
   COOKIE = "pulse_live".freeze
   COOKIE_TTL = 12.hours
   AUTH_PATH = "/__pulse/auth".freeze
+
+  # Why an app is stopped when it's Pulse that went away.
+  RESTARTED = "stopped: pulse restarted".freeze
+  SHUT_DOWN = "stopped: pulse shut down".freeze
 
   module_function
 
@@ -77,12 +85,21 @@ module LiveApps
   # When Pulse starts: whatever was running went with the previous process.
   def reset!
     LiveApp.where(status: LiveApp::ACTIVE)
-      .update_all(status: "stopped", port: nil, stopped_at: Time.current, error: "stopped: pulse restarted")
+      .update_all(status: "stopped", port: nil, stopped_at: Time.current, error: RESTARTED)
   end
 
   # When Pulse stops.
   def stop_all
-    processes.values.each { |p| p.stop(error: "stopped: pulse shut down") }
+    processes.values.each { |p| p.stop(error: SHUT_DOWN) }
+  end
+
+  # When Pulse starts, after reset!: the public apps that were up before.
+  def resume_public
+    LiveApp.stopped.where(error: [ RESTARTED, SHUT_DOWN ]).joins(:project).where(projects: { live_public: true }).each do |app|
+      start(app.project, app.user)
+    rescue Error => e
+      Rails.logger.warn("live app not started again: project_id=#{app.project_id} #{e.message}")
+    end
   end
 
   # The app, its URL and its output so far, for the API.
@@ -118,8 +135,9 @@ module LiveApps
   end
 
   # Whether the cookie lets its user into `app`: it's for that project, and
-  # its user still sees the project.
+  # its user still sees the project. Public apps need none.
   def allowed?(cookie, app)
+    return true if app.project.live_public
     data = verifier.verified(cookie.to_s, purpose: :live) or return false
     return false unless data["p"] == app.project_id
 

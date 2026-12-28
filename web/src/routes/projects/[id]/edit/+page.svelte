@@ -22,6 +22,7 @@
 	let verifyCommand = $state('');
 	let liveSetup = $state('');
 	let liveStart = $state('');
+	let livePublic = $state(false);
 	const engines: { id: DatabaseEngine; name: string; vars: string }[] = [
 		{ id: 'postgres', name: 'PostgreSQL', vars: 'POSTGRES_URL, PGHOST, PGPORT…' },
 		{ id: 'mysql', name: 'MySQL', vars: 'MYSQL_URL, MYSQL_HOST, MYSQL_TCP_PORT…' }
@@ -48,6 +49,7 @@
 				verifyCommand = p.verify_command ?? '';
 				liveSetup = p.live_setup ?? '';
 				liveStart = p.live_start ?? '';
+				livePublic = p.live_public;
 			},
 			(err) => (error = message(err))
 		);
@@ -66,6 +68,7 @@
 				verify_command: verifyCommand,
 				live_setup: liveSetup,
 				live_start: liveStart,
+				live_public: livePublic,
 				task_tracker: tracker || null,
 				task_tracker_id: tracker ? trackerId : null
 			});
@@ -142,6 +145,16 @@
 			<label
 				>Start <input class="mono" bind:value={liveStart} maxlength="2000" placeholder="npm run dev -- --port $PORT" /></label
 			>
+			<label class="check">
+				<input type="checkbox" bind:checked={livePublic} />
+				Public: anyone with the address can use it
+			</label>
+			{#if livePublic}
+				<p class="muted hint">
+					No Pulse account needed, and it keeps running until someone stops it. It's your dev code on the internet:
+					don't use real data, and change any default passwords in the seeds.
+				</p>
+			{/if}
 		</fieldset>
 		<dl>
 			<dt>Repository</dt>

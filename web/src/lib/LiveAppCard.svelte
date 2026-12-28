@@ -72,7 +72,12 @@
 			<strong>Live app</strong>
 			{#if app.enabled && app.configured}<StatusBadge status={app.status} />{/if}
 			{#if app.url && active}
-				<span class="muted url">{app.url.replace(/^https?:\/\//, '')}</span>
+				{#if project.live_public}
+					<a class="url" href={app.url} target="_blank" rel="noopener noreferrer">{app.url.replace(/^https?:\/\//, '')}</a>
+					<span class="muted url">public</span>
+				{:else}
+					<span class="muted url">{app.url.replace(/^https?:\/\//, '')}</span>
+				{/if}
 			{/if}
 			<div class="actions">
 				{#if app.enabled && app.configured}
