@@ -19,6 +19,7 @@
 	let gitHostId = $state<number | null>(null);
 	let commands = $state<ProjectCommand[]>([]);
 	let databases = $state<DatabaseEngine[]>([]);
+	let verifyCommand = $state('');
 	let liveSetup = $state('');
 	let liveStart = $state('');
 	const engines: { id: DatabaseEngine; name: string; vars: string }[] = [
@@ -44,6 +45,7 @@
 				gitHostId = p.git_host_id;
 				commands = p.commands.map((c) => ({ ...c }));
 				databases = [...p.databases];
+				verifyCommand = p.verify_command ?? '';
 				liveSetup = p.live_setup ?? '';
 				liveStart = p.live_start ?? '';
 			},
@@ -61,6 +63,7 @@
 				...(ownsProject && { git_host_id: gitHostId }),
 				commands,
 				databases,
+				verify_command: verifyCommand,
 				live_setup: liveSetup,
 				live_start: liveStart,
 				task_tracker: tracker || null,
@@ -98,6 +101,16 @@
 		{#if ownsProject}<GitHostField repoUrl={project.repo_url} bind:value={gitHostId} />{/if}
 		<TaskTrackerFields bind:tracker bind:trackerId saved={project} />
 		<CommandsEditor bind:commands />
+		<fieldset>
+			<legend>Check before pushing</legend>
+			<p class="muted hint">
+				Pulse runs this on an agent's changes, in the sandbox. If it fails, the changes are held for you to
+				approve instead of going to dev. Leave it empty for no check.
+			</p>
+			<label
+				>Command <input class="mono" bind:value={verifyCommand} maxlength="2000" placeholder="npm ci && npm test" /></label
+			>
+		</fieldset>
 		<fieldset>
 			<legend>Temporary databases</legend>
 			<p class="muted hint">

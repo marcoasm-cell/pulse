@@ -33,7 +33,9 @@ class Api::AgentRunsController < Api::BaseController
     rescue Git::Error => e
       conflict!("cannot read the run's commit: #{e.message}")
     end
-    render json: { commit_sha: run.commit_sha, url: GitHosts.commit_url(project, run.commit_sha), **diff.as_json }
+    # Held changes are only in Pulse's clone.
+    url = GitHosts.commit_url(project, run.commit_sha) unless run.held?
+    render json: { commit_sha: run.commit_sha, url:, **diff.as_json }
   end
 
   # POST {project_id, prompt, parent_run_id?, task_id?, provider?, model?,
@@ -112,11 +114,19 @@ class Api::AgentRunsController < Api::BaseController
     render json: run, status: :accepted
   end
 
-  # POST {status: "reviewed" | "rejected"} on a completed or failed agent run.
+  # POST {status: "reviewed" | "rejected"} on a completed, held or failed agent
+  # run. Reviewing a held one pushes its changes to dev; rejecting it drops them.
   def review
     status = params.require(:status).to_s
     bad_request!("status must be reviewed or rejected") unless %w[reviewed rejected].include?(status)
-    if current_runs.agent.where(id: params[:id], status: AgentRun::REVIEWABLE).update_all(status:) == 1
+    if (held = current_runs.agent.held.find_by(id: params[:id]))
+      begin
+        return render json: status == "reviewed" ? HeldRun.approve(held) : HeldRun.discard(held)
+      rescue HeldRun::Error, Git::Error => e
+        conflict!(e.message)
+      end
+    end
+    if current_runs.agent.where(id: params[:id], status: AgentRun::REVIEWABLE - %w[held]).update_all(status:) == 1
       run = current_runs.find(params[:id])
       run.task&.run_reviewed!(run)
       return render json: run
@@ -124,13 +134,16 @@ class Api::AgentRunsController < Api::BaseController
 
     run = current_runs.find(params[:id])
     conflict!("#{run.kind} runs aren't reviewed") unless run.agent?
-    conflict!("run is #{run.status}, only completed or failed runs can be reviewed")
+    conflict!("run is #{run.status}, only completed, held or failed runs can be reviewed")
   end
 
   def destroy
-    return head :no_content if current_runs.where(id: params[:id]).where.not(status: "running").delete_all == 1
+    run = current_runs.find(params[:id])
+    if current_runs.where(id: run.id).where.not(status: "running").delete_all == 1
+      HeldRun.drop_branch(run) if run.held?
+      return head :no_content
+    end
 
-    current_runs.find(params[:id])
     conflict!("run is in progress; cancel it first")
   end
 

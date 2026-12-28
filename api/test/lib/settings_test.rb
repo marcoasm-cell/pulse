@@ -31,6 +31,17 @@ class SettingsTest < ActiveSupport::TestCase
     assert_equal "", s.agent_instructions
   end
 
+  test "run limits have defaults and can be turned off" do
+    base = { "encryption_key" => "k", "jwt_secret" => "x" * 32 }
+    runs = Pulse::Settings.new(base).runs
+    assert_equal [ 150, 20, 40, 10, true ], [ runs.max_turns, runs.max_budget_usd, runs.max_files, runs.max_deletions, runs.check_secrets ]
+    assert_includes runs.protected_paths, "**/.env*"
+
+    runs = Pulse::Settings.new(base.merge("runs" => { "max_turns" => 0, "protected_paths" => [ "infra/**/*" ] })).runs
+    assert_equal [ 0, [ "infra/**/*" ] ], [ runs.max_turns, runs.protected_paths ]
+    assert_raises(ArgumentError) { Pulse::Settings.new(base.merge("runs" => { "max_files" => "many" })) }
+  end
+
   test "live apps are off without a domain" do
     s = Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32, "projects_dir" => "/srv/pulse/projects" })
     refute s.live.enabled?
@@ -42,6 +53,7 @@ class SettingsTest < ActiveSupport::TestCase
     assert s.live.enabled?
     assert_equal [ "live.example.com", 5 ], [ s.live.domain, s.live.max_apps ]
     assert_equal "https://shop.live.example.com", s.live.url("shop")
+    assert_equal "http://shop.live.localhost:3003", s.live.with(domain: "live.localhost", scheme: "http", port: 3003).url("shop")
     assert_raises(ArgumentError) do
       Pulse::Settings.new({ "encryption_key" => "k", "jwt_secret" => "x" * 32, "live" => { "scheme" => "ftp" } })
     end

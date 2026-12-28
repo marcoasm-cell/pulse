@@ -36,6 +36,21 @@ dispatch_cron = "*/15 * * * * *"
 max_parallel_runs = 4
 run_timeout_minutes = 60
 
+# Keeps agent runs in check. A run stopped by max_turns, max_budget_usd or the
+# timeout keeps its changes, but they're held: not pushed to dev until someone
+# approves them. So are changes to too many files, to protected files, with what
+# looks like a password or key, or that fail the project's check command.
+# 0 turns a limit off.
+[runs]
+# Claude Code only: steps, and estimated API cost in dollars, per run.
+# max_turns = 150
+# max_budget_usd = 20
+# max_files = 40
+# max_deletions = 10
+# check_secrets = true
+# Globs; replaces the built-in list (CI workflows, deploy.sh, Dockerfiles, compose files, .env*).
+# protected_paths = [".github/**/*", "**/deploy.sh", "**/.env*"]
+
 [git]
 author_name = "Pulse"
 author_email = "pulse@localhost"
@@ -62,6 +77,9 @@ enabled = true
 [live]
 # domain = "live.pulse.example.com"
 # scheme = "https"
+# Only when browsers don't reach Pulse on the scheme's own port, e.g. in development:
+# domain = "live.localhost", scheme = "http", port = 3003.
+# port = 3003
 # At most this many apps run at once.
 # max_apps = 3
 # An app stops after this long without requests or open connections (0: never).

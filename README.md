@@ -37,8 +37,8 @@ The root holds the pnpm workspace (`pnpm-workspace.yaml`, `pnpm-lock.yaml`) and 
    ready project that has nothing running. A unique index guarantees **one run in
    progress per project**; `max_parallel_runs` caps the total.
 4. **Runner**: `git fetch` + hard reset to `origin/<branch>` → run the provider CLI in
-   the project folder → if files changed, commit `feature: <first line of prompt>`
-   and push (rebasing once if the branch moved). Output, error, commit SHA and the
+   the project folder → if files changed, commit `feature: <first line of prompt>`,
+   check the changes (see *Held runs*) and push (rebasing once if the branch moved). Output, error, commit SHA and the
    CLI's process id are stored on the run.
 5. **Follow-up runs**: set `parent_run_id` to continue an earlier run. With Claude Code
    every run gets a `session_id` and the follow-up resumes that conversation
@@ -49,6 +49,38 @@ The root holds the pnpm workspace (`pnpm-workspace.yaml`, `pnpm-lock.yaml`) and 
 6. **Agent instructions** (`agent_instructions` in the config) go before every prompt:
    the run is non-interactive, and the agent must not commit, push or switch branches
    because Pulse does that. Set it to `""` to send prompts as they are.
+
+**Preparation**: what a project needs so its tests can run, from its page (its owner and the
+admins). Pulse reads the repository (Ruby, Node and Python, in any folder up to 2 deep) and
+proposes the commands, to change as needed, for three steps:
+
+1. *languages*: [mise](https://mise.jdx.dev) installs the versions the project asks for
+   (`.ruby-version`, `.nvmrc`, `.tool-versions`...);
+2. *dependencies*: `bundle install`, `npm ci`, a virtualenv...;
+3. *tests*, with the temporary databases found in its dependencies. Once they pass they become
+   its `verify_command`.
+
+They run in the sandbox as a run of kind `prepare`, stopping at the first that fails, and
+what they install stays in the project's home and in ignored folders of its clone. Runs install
+again by themselves when the version files or lockfiles change; when an agent's changes can't
+be installed they're held. The server needs mise and a compiler: the Docker image has both; with
+the packages, install `mise` in `/usr/local/bin` or `/usr/bin`, and `build-essential`.
+
+**Held runs**: an agent run's changes aren't pushed when they look wrong. The run is `held`,
+with the reasons in `held_reasons`, when:
+
+- it was stopped by a limit (`run_timeout_minutes`, or Claude Code's `max_turns` and
+  `max_budget_usd`), after changing something;
+- it changes more than `max_files` files or deletes more than `max_deletions`;
+- it touches `protected_paths` (CI workflows, `deploy.sh`, Dockerfiles, compose files, `.env*`);
+- it adds what looks like a password or key;
+- the project's `verify_command` (Edit → Check before pushing) fails on them.
+
+The limits are in `[runs]` in the config. The changes wait in the branch `pulse/run-<id>` of
+Pulse's clone, never pushed (they may have a secret, or a workflow that would run). Approving
+(review as `reviewed`) puts them on top of the latest `dev`; discarding (`rejected`) drops them.
+A follow-up run starts with them in the project folder, and takes the held run's place once it
+finishes with changes; those are checked as a whole again.
 
 **Tasks** come from two places:
 
@@ -111,7 +143,8 @@ involved, so no credentials are allowed.
 | PATCH | `/api/users/{id}` | admins only: `{email?, name?, password?, admin?}`; admins can't remove their own admin flag; `email`, `name` and `password` only for users who aren't in organizations the admin doesn't manage (403) |
 | DELETE | `/api/users/{id}` | admins only: removes the user from the organization and its projects; the account is kept |
 | GET/POST | `/api/projects` | POST `{name, repo_url, git_host_id?, task_tracker?, task_tracker_id?}` → 202, clones in background; `git_host_id` is the git host whose token it uses (omitted: the only one connected for the repo's host, 400 if there are several; `null`: none); 400 if the repo isn't reachable, 409 if its folder name is taken |
-| PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, databases?, live_setup?, live_start?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `databases` its temporary databases, `["postgres", "mysql"]` or either, the first being `DATABASE_URL` (needs the sandbox); `live_setup` and `live_start` how its live app starts (see Live apps); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
+| GET/POST | `/api/projects/{id}/preparation` | `{languages_command, dependencies_command, test_command, databases, proposal, prepared, run}`: `proposal` is what the repository's files suggest, with `notes`; `run` the last preparation, with its `steps`. POST the first four → 201: saves them and queues a run of kind `prepare` (owner or admin; 409 while one is pending) |
+| PATCH | `/api/projects/{id}` | `{name?, git_host_id?, commands?, verify_command?, databases?, live_setup?, live_start?, task_tracker?, task_tracker_id?}`; `commands` replaces the project's commands, `[{name, command}]` (at most 20; names 1-40 letters, digits, spaces or `_.:-`, unique); `verify_command` is run on an agent's changes before they're pushed; `databases` its temporary databases, `["postgres", "mysql"]` or either, the first being `DATABASE_URL` (needs the sandbox); `live_setup` and `live_start` how its live app starts (see Live apps); `git_host_id` switches the git host it uses (one of the owner's on the repo's host, checked against the repo; `null` for none); `task_tracker` (`jira`, `trello`...) and `task_tracker_id` (an `id` from `/api/me/integrations/{source}/projects`) link it to a tracker project; `task_tracker: null` unlinks it |
 | GET/DELETE | `/api/projects/{id}` | DELETE removes the clone and its agent runs (refused while one is in progress) |
 | POST | `/api/projects/{id}/commands/{name}/run` | anyone who sees the project queues one of its commands → 201 with a run of `kind: "command"` (`command_name`, its command line in `prompt`, no provider). It runs like an agent run (one at a time per project, on the latest `dev`, in the sandbox) but with no token, its output and errors together in `result`, and everything it changed thrown away (ignored files are kept); it isn't reviewed, edited or continued |
 | POST | `/api/projects/{id}/terminal` | opens a web terminal → 201 `{run, ticket}`: a run of `kind: "terminal"` that holds the project's run slot while open (409 if a run has it). Connect a WebSocket to `/api/terminal/{ticket}` within 30 seconds (one use; the ticket is the authentication). Text frames in: `{"t":"i","d":input}`, `{"t":"r","c":cols,"r":rows}`; binary frames out with the shell's output, then `{"t":"exit","status","error"}`. A login shell on the latest `dev` in the sandbox, without tokens; ends when the shell exits, the socket closes, the run is cancelled, after 15 minutes without input or `run_timeout_minutes`, and everything it changed is thrown away (ignored files kept). Anyone who sees the project while the sandbox is on; only superadmins without it. Behind nginx, `/api/terminal/` needs the WebSocket upgrade headers (see `docker/nginx.conf`) |
@@ -127,7 +160,7 @@ involved, so no credentials are allowed.
 | GET | `/api/agent_runs/{id}/images/{position}` | an image attached to the run's prompt (`position` from 0, below `image_count`) |
 | GET | `/api/agent_runs/{id}/diff` | what the run changed, read from its commit (nothing is stored): `{commit_sha, url, additions, deletions, files: [{path, old_path, status, additions, deletions, binary, too_large, patch}]}`; `url` is the commit on the repository's site when known; 404 without a commit |
 | POST | `/api/agent_runs/{id}/cancel` | cancels a queued run or kills a running one |
-| POST | `/api/agent_runs/{id}/review` | `{status: "reviewed"\|"rejected"}` on a completed or failed run |
+| POST | `/api/agent_runs/{id}/review` | `{status: "reviewed"\|"rejected"}` on a completed, held or failed run; on a held one, `reviewed` pushes its changes to `dev` (409 on conflicts) and `rejected` drops them |
 | GET | `/api/tasks` | `?source=` (comma-separated, `pulse` for Pulse's own) → `{tasks: [{source, id, key, title, status, project, project_id, url, updated_at, assignee?}], errors: [{source, error}]}`: the open Pulse tasks of the user's projects and the open tasks assigned to the user in their connected trackers, most recently updated first |
 | GET/POST | `/api/projects/{id}/tasks` | the project's Pulse tasks (`?status=`, comma-separated), by status then most recently updated; POST `{title, description?, status?, assignee_id?}` |
 | GET/PATCH/DELETE | `/api/tasks/{id}` | a Pulse task; PATCH `{title?, description?, status?, assignee_id?}` (anyone who sees the project); DELETE by its creator, the project's owner or an admin (its runs are kept) |

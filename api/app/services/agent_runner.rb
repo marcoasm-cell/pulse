@@ -1,6 +1,7 @@
 # Runs a run that has already been claimed (status `running`) and records the
 # outcome: an agent run's provider CLI, then commits and pushes what it changed;
 # a command run's command, keeping nothing. Both in the sandbox, on the latest `dev`.
+# A prepare run installs what the project needs, step by step (see Preparation).
 # A promote run merges one branch into another on the remote (see Git.promote).
 class AgentRunner
   # Keep at most this much of the provider's output in `agent_runs.result`.
@@ -16,6 +17,18 @@ class AgentRunner
   end
 
   class Cancelled < Failure; end
+
+  # Stopped by a limit (time, steps, cost) rather than failing: what it
+  # changed so far is held instead of reverted.
+  class LimitReached < Failure; end
+
+  # How Claude Code ends its output when it reaches --max-turns or --max-budget-usd.
+  CLI_LIMIT = /^Error: ((?:Reached max turns|Exceeded USD budget)[^\n]*)\s*\z/
+
+  # How much of the check command's output is kept with the agent's.
+  MAX_VERIFY_BYTES = 8 * 1024
+  # How much of each step's output a prepare run keeps in `steps`.
+  MAX_STEP_BYTES = 4 * 1024
 
   # Not wrapped in the Rails executor: a run can take an hour and that
   # would block code reloading in development.
@@ -40,8 +53,8 @@ class AgentRunner
 
   # The configured agent instructions, the project's databases, then the run's
   # prompt and its images.
-  def self.build_prompt(run, instructions = Pulse.settings.agent_instructions)
-    [ instructions.presence, databases_note(run), task_prompt(run), images_note(run) ].compact.join("\n\n")
+  def self.build_prompt(run, instructions = Pulse.settings.agent_instructions, held: false)
+    [ instructions.presence, databases_note(run), prepared_note(run), (held_note(run.parent_run) if held), task_prompt(run), images_note(run) ].compact.join("\n\n")
   end
 
   # Where the run's images are written for the agent (see #write_images): in the
@@ -72,6 +85,16 @@ class AgentRunner
     SandboxDatabases.prompt_note(run.project.databases) if Sandbox.enabled?
   end
 
+  # That the project was prepared (see Preparation), so the agent uses it.
+  def self.prepared_note(run)
+    project = run.project
+    return unless project&.setup_fingerprint
+
+    [ "The project's languages and dependencies are installed.",
+      ("Pulse checks your changes with this command before pushing them: #{project.verify_command}" if project.verify_command) ]
+      .compact.join(" ")
+  end
+
   # The parent run's provider session when this run can continue it: the
   # instructions and earlier turns are already in that conversation.
   def self.resumable_session(run)
@@ -80,12 +103,30 @@ class AgentRunner
       SESSION_PROVIDERS.include?(run.provider)
   end
 
-  # The prompt sent when resuming the parent's conversation.
-  def self.resume_prompt(run)
-    [ "Follow-up run ##{run.id}. Pulse committed and pushed your previous changes; the project folder " \
-      "may have changed since (other runs or pushes), so re-read files before editing them.",
-      databases_note(run), run.prompt, images_note(run) ].compact.join("\n\n")
+  # The prompt sent when resuming the parent's conversation. `held` when the
+  # parent's changes were (see #execute).
+  def self.resume_prompt(run, held: false)
+    before = if held
+      "Follow-up run ##{run.id}. #{held_note(run.parent_run)}"
+    else
+      "Follow-up run ##{run.id}. Pulse committed and pushed your previous changes; the project folder " \
+        "may have changed since (other runs or pushes), so re-read files before editing them."
+    end
+    [ before, databases_note(run), prepared_note(run), run.prompt, images_note(run) ].compact.join("\n\n")
   end
+
+  # What a follow-up of a held run is told about its parent's changes. The end
+  # of the output has what the check command printed, which the agent never saw.
+  def self.held_note(parent)
+    note = "The changes of run ##{parent.id} were not pushed: Pulse held them because " \
+      "#{parent.held_reasons.join("; ")}. They are in the project folder, uncommitted, for you to continue; " \
+      "other files may have changed since, so re-read them before editing."
+    check = parent.result.to_s[/^#{Regexp.escape(VERIFY_HEADER)}.*\z/m]
+    check ? "#{note}\n\n#{tail(check, MAX_VERIFY_BYTES)}" : note
+  end
+
+  # Starts the check command's part of a run's output.
+  VERIFY_HEADER = "--- Pulse check: "
 
   # Prepends the earlier runs of the follow-up chain (prompt and outcome,
   # oldest first) so the provider can fix or continue that work.
@@ -154,9 +195,11 @@ class AgentRunner
   def run
     Pulse.running[@run.id] = @cancel
     Rails.logger.info("run started: run_id=#{@run.id} project_id=#{@run.project_id}")
-    output, commit_sha = execute
-    Rails.logger.info("run completed: run_id=#{@run.id} commit=#{commit_sha.inspect}")
-    @run.finish!("completed", result: output, commit_sha:)
+    output, commit_sha, held_reasons = execute
+    status = held_reasons.present? ? "held" : "completed"
+    Rails.logger.info("run #{status}: run_id=#{@run.id} commit=#{commit_sha.inspect}")
+    @run.finish!(status, result: output, commit_sha:, held_reasons: held_reasons.to_a)
+    HeldRun.continued!(@continued, @run) if @continued && commit_sha
   rescue Cancelled => e
     Rails.logger.info("run cancelled: run_id=#{@run.id}")
     discard_changes
@@ -191,7 +234,8 @@ class AgentRunner
 
     # A run that fails or is cancelled leaves nothing behind: what the agent
     # changed (and a commit that couldn't be pushed) is reverted right away.
-    # Nothing reached the remote, since only completed runs push.
+    # Nothing reached the remote, since only completed runs push. (Runs stopped by
+    # a limit are held instead, see #execute.)
     def discard_changes
       return unless @synced_branch
 
@@ -201,6 +245,7 @@ class AgentRunner
       Rails.logger.warn("could not revert run changes: run_id=#{@run.id} error=#{e.message}")
     end
 
+    # [output, commit SHA (nil without one), why the changes are held (if they are)].
     def execute
       project = @run.project
       project.branch or raise Failure, "project has no branch (not cloned?)"
@@ -225,6 +270,7 @@ class AgentRunner
       # From here on the agent or command may change the working copy.
       @synced_branch = branch
       return [ promote, nil ] if @run.promote?
+      return [ prepare, nil ] if @run.prepare?
       if @run.command?
         output = run_command
         # Whatever it changed (formatters, generated files) isn't kept; ignored
@@ -232,16 +278,131 @@ class AgentRunner
         discard_changes
         return [ output, nil ]
       end
-      output = run_agent(@run.user.settings.token)
+      base = Git.resolve(project.dir, "HEAD")
+      if (failure = install(base))
+        Rails.logger.warn("run goes on without up-to-date dependencies: run_id=#{@run.id} #{failure}")
+      end
+      restore_held_changes
+      limit = nil
+      output = begin
+        run_agent(@run.user.settings.token)
+      rescue LimitReached => e
+        limit = e
+        e.output
+      end
 
-      commit_sha = begin
-        if Git.commit_all(project.dir, self.class.commit_message(@run), committer:, author: project.commit_author)
-          Git.push(project.dir, branch, auth, committer:)
+      begin
+        commit_sha = Git.commit_all(project.dir, self.class.commit_message(@run), committer:, author: project.commit_author)
+        unless commit_sha
+          raise Failure.new(limit.message, output:) if limit
+          return [ output, nil ]
         end
+
+        reasons = RunGuard.reasons(project.dir, base, commit_sha)
+        if limit
+          reasons.unshift(limit.message)
+        elsif project.verify_command
+          failure = install(commit_sha)
+          output, failure = verify(output) unless failure
+          reasons << failure if failure
+          # Without what the check left behind.
+          Git.reset(project.dir, commit_sha)
+        end
+        if reasons.any?
+          HeldRun.keep(@run, commit_sha)
+          discard_changes
+          return [ output, commit_sha, reasons ]
+        end
+        [ output, Git.push(project.dir, branch, auth, committer:) ]
       rescue Git::Error => e
         raise Failure.new(e.message, output:)
       end
-      [ output, commit_sha ]
+    end
+
+    # Runs a prepare run's steps in order, recording each one's outcome, until
+    # one fails. What passes is kept: the installed versions, and the tests as
+    # the project's check command. Returns the output of all of them.
+    def prepare
+      project = @run.project
+      sha = Git.resolve(project.dir, "HEAD")
+      steps = @run.steps
+      log = +""
+      steps.each do |step|
+        update_step(steps, step, "status" => "running", "started_at" => Time.current)
+        log << "$ #{step["command"]}\n"
+        output = run_process([ "sh", "-c", step["command"] ], name: step["name"], merge_output: true)
+        log << output << "\n"
+        update_step(steps, step, "status" => "completed", "finished_at" => Time.current,
+          "output" => self.class.tail(output, MAX_STEP_BYTES))
+        project.update!(verify_command: step["command"]) if step["name"] == "tests"
+        # Before the tests, or at the end without any.
+        if step["name"] != "tests" && steps[steps.index(step) + 1].then { |n| n.nil? || n["name"] == "tests" }
+          project.update!(setup_fingerprint: Preparation.fingerprint(project, sha))
+        end
+      rescue Failure => e
+        update_step(steps, step, "status" => e.is_a?(Cancelled) ? "cancelled" : "failed", "finished_at" => Time.current,
+          "output" => self.class.tail(e.output.to_s, MAX_STEP_BYTES))
+        raise e.class.new(e.message, output: self.class.tail(log + e.output.to_s))
+      end
+      discard_changes
+      self.class.tail(log)
+    end
+
+    def update_step(steps, step, changes)
+      step.merge!(changes)
+      @run.update_columns(steps:)
+    end
+
+    # Installs the languages and dependencies of a prepared project again when
+    # `sha` (checked out) needs others than those installed. Why it failed, or nil.
+    def install(sha)
+      project = @run.project
+      return unless project.setup_fingerprint
+      fingerprint = Preparation.fingerprint(project, sha)
+      return if fingerprint == project.setup_fingerprint
+
+      if (command = Preparation.install_command(project))
+        run_process([ "sh", "-c", command ], name: "the installation", merge_output: true)
+      end
+      project.update!(setup_fingerprint: fingerprint)
+      nil
+    rescue Cancelled
+      raise
+    rescue Failure => e
+      detail = e.output.to_s.strip.lines.last(5).join.strip.last(500)
+      "installing its dependencies failed: #{e.message.lines.first.strip}#{": #{detail}" if detail.present?}"
+    ensure
+      # Without what installing changed in tracked files.
+      Git.reset(project.dir, sha) if project && fingerprint
+    end
+
+    # A follow-up of a held run starts with its changes in the working copy, so
+    # it can fix them; they're then part of this run's.
+    def restore_held_changes
+      parent = @run.parent_run
+      return unless parent&.reload&.held?
+
+      Git.apply(@run.project.dir, parent.commit_sha)
+      @continued = parent
+    rescue Git::Error => e
+      raise Failure, "could not continue from run ##{parent.id}: #{e.message}"
+    end
+
+    # Runs the project's check command on the committed changes. The output with
+    # the command's added, and why it failed (nil when it passed).
+    def verify(output)
+      command = @run.project.verify_command
+      failure = nil
+      check = begin
+        run_process([ "sh", "-c", command ], name: "the check", merge_output: true)
+      rescue Cancelled
+        raise
+      rescue Failure => e
+        failure = "the project's check command failed: #{e.message.lines.first.strip}"
+        e.output.to_s
+      end
+      added = "#{VERIFY_HEADER}#{command} (#{failure ? "failed" : "passed"}) ---"
+      [ "#{output.to_s.chomp}\n\n#{added}\n#{self.class.tail(check, MAX_VERIFY_BYTES)}", failure ]
     end
 
     # Commits are authored by the owner of the git token, committed by Pulse ([git]).
@@ -281,7 +442,7 @@ class AgentRunner
 
       if (resume = self.class.resumable_session(@run))
         begin
-          return run_provider(self.class.resume_prompt(@run), token, resume:)
+          return run_provider(self.class.resume_prompt(@run, held: !!@continued), token, resume:)
         rescue Cancelled
           raise
         rescue Failure => e
@@ -290,12 +451,12 @@ class AgentRunner
           Rails.logger.info("run session gone, starting a new one: run_id=#{@run.id} session=#{resume}")
         end
       end
-      run_provider(self.class.build_prompt(@run), token)
+      run_provider(self.class.build_prompt(@run, held: !!@continued), token)
     end
 
     def run_provider(prompt, token, resume: nil)
       provider = Pulse.settings.providers.fetch(@run.provider) { raise Failure, "unknown provider" }
-      argv = [ provider.command, *provider.args ]
+      argv = [ provider.command, *provider.args, *limit_args(provider) ]
       argv += [ "--model", @run.model ] if @run.model
       # --session-id with --resume needs --fork-session: the parent's session stays
       # as it was, so a run can be followed up more than once.
@@ -304,7 +465,26 @@ class AgentRunner
       argv += [ "-p", prompt ]
 
       # Only the token reaches the CLI, not Pulse's environment.
-      run_process(argv, name: provider.command, env: token_env(token))
+      output = begin
+        run_process(argv, name: provider.command, env: token_env(token))
+      rescue Cancelled, LimitReached
+        raise
+      rescue Failure => e
+        limit = e.output.to_s[CLI_LIMIT, 1] or raise
+        raise LimitReached.new("the agent was stopped: #{limit}", output: e.output)
+      end
+      limit = output[CLI_LIMIT, 1] or return output
+      raise LimitReached.new("the agent was stopped: #{limit}", output:)
+    end
+
+    # Claude Code's own limits, unless the config's args already set them.
+    def limit_args(provider)
+      return [] unless @run.provider == "claude_code"
+
+      limits = Pulse.settings.runs
+      { "--max-turns" => limits.max_turns, "--max-budget-usd" => limits.max_budget_usd }.flat_map do |flag, value|
+        value.positive? && provider.args.none? { |a| a == flag || a.start_with?("#{flag}=") } ? [ flag, value.to_s ] : []
+      end
     end
 
     # The project's command through `sh -c`, without any token. Its output and
@@ -350,7 +530,7 @@ class AgentRunner
       case ending
       when :cancelled then raise Cancelled.new("cancelled", output:)
       when :timed_out
-        raise Failure.new("timed out after #{Pulse.settings.run_timeout_minutes} minutes", output:)
+        raise LimitReached.new("timed out after #{Pulse.settings.run_timeout_minutes} minutes", output:)
       end
       status = waiter.value
       return output if status.success?

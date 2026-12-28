@@ -20,6 +20,9 @@ class Project < ApplicationRecord
   # How long the live app's setup and start command lines can be.
   MAX_LIVE_COMMAND_LENGTH = 2000
 
+  # What Pulse runs on an agent's changes before pushing them (see AgentRunner).
+  MAX_VERIFY_COMMAND_LENGTH = 2000
+
   enum :status, %w[cloning ready failed].index_by(&:itself)
 
   belongs_to :organization
@@ -39,6 +42,7 @@ class Project < ApplicationRecord
   validate :commands_are_valid
   validate :databases_are_valid
   validates :live_setup, :live_start, length: { maximum: MAX_LIVE_COMMAND_LENGTH }
+  validates :verify_command, :languages_command, :dependencies_command, length: { maximum: MAX_VERIFY_COMMAND_LENGTH }
 
   # Without one, the owner's first organization.
   before_validation(on: :create) { self.organization ||= user&.default_organization }
@@ -92,6 +96,18 @@ class Project < ApplicationRecord
   # order: the first one is DATABASE_URL. Blanks and repeats are dropped.
   def databases=(list)
     super(Array(list).map { |d| d.to_s.strip }.compact_blank.uniq)
+  end
+
+  def languages_command=(line)
+    super(line.to_s.strip.presence)
+  end
+
+  def dependencies_command=(line)
+    super(line.to_s.strip.presence)
+  end
+
+  def verify_command=(line)
+    super(line.to_s.strip.presence)
   end
 
   def live_setup=(line)

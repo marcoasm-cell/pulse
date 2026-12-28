@@ -16,7 +16,18 @@ module Sandbox
 
   WORKDIR = "/workspace".freeze
   HOME = "/home/agent".freeze
-  PATH = "/usr/local/bin:/usr/bin:/bin".freeze
+  # First, the languages the project installed with mise in its home (see
+  # Preparation), then the server's.
+  PATH = "#{HOME}/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin".freeze
+
+  # mise reads the usual version files, trusts the project's config and, in
+  # folders without a version, uses one that's installed. Gems go to the
+  # project's home: the system's folders are read-only.
+  TOOLS_ENV = {
+    "MISE_YES" => "1", "MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS" => "ruby,node,python",
+    "MISE_TRUSTED_CONFIG_PATHS" => WORKDIR, "MISE_SHIMS_FALLBACK_TO_INSTALLED" => "true",
+    "BUNDLE_PATH" => "#{HOME}/.bundle/gems"
+  }.freeze
 
   # What the programs inside need from /etc: DNS, TLS roots, users, the
   # dynamic loader's cache, Debian alternatives, time zone.
@@ -63,6 +74,7 @@ module Sandbox
     end
     vars = PASSTHROUGH_ENV.filter_map { |k| [ k, ENV[k] ] if ENV[k] }.to_h
       .merge("HOME" => HOME, "PATH" => path, "USER" => "agent", "TMPDIR" => "/tmp", "LANG" => ENV.fetch("LANG", "C.UTF-8"))
+      .merge(TOOLS_ENV)
       .merge(env)
 
     wrapped = [

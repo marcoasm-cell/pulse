@@ -67,7 +67,7 @@
 	const matches: Record<Filter, (t: AgentRun) => boolean> = {
 		all: () => true,
 		active: (t) => t.status === 'queued' || t.status === 'running',
-		review: (t) => t.status === 'completed' || t.status === 'failed'
+		review: (t) => t.status === 'completed' || t.status === 'held' || t.status === 'failed'
 	};
 	// Running first, then the queue in pickup order, then the newest finished.
 	const rank = (t: AgentRun) => (t.status === 'running' ? 0 : t.status === 'queued' ? 1 : 2);

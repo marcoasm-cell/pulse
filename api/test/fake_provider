@@ -2,7 +2,8 @@
 # Test stand-in for a provider CLI: called as
 # `fake_provider [--model M] [--resume S --fork-session] [--session-id S] -p PROMPT`.
 # The prompt says what to do: "write <file>", "copy-image <file>" (the first attached image), "fail" (after writing failed.txt),
-# "quiet-fail" (says why on stdout only), "sleep" (after writing sleeping.txt), "probe <secret file>" (writes probe.txt
+# "many <n>" (n files), "leak" (a file with a fake AWS key), "turns" (Claude Code's --max-turns error, after writing
+# partial.txt), "stuck" (the same with no changes), "quiet-fail" (says why on stdout only), "sleep" (after writing sleeping.txt), "probe <secret file>" (writes probe.txt
 # with what it could reach; see SandboxTest) or anything else (no changes).
 # Sessions are files under .git/fake-sessions (git ignores .git, so they aren't committed).
 while [ $# -gt 0 ]; do
@@ -26,11 +27,17 @@ fi
 case "$prompt" in
     *"## New instructions"*) prompt=$(printf '%s\n' "$prompt" | sed -n '/^## New instructions$/,$p' | tail -n +2) ;;
 esac
+# The note about a prepared project comes before the instructions too.
+prompt=$(printf '%s\n' "$prompt" | sed '/^The project.s languages and dependencies are installed\./,/^$/d')
 if [ -n "$session" ]; then
     mkdir -p "$sessions" && printf '%s\n' "$prompt" > "$sessions/$session"
 fi
 case "$prompt" in
     write\ *) file=$(echo "$prompt" | head -n1 | cut -d' ' -f2); echo "token=$ANTHROPIC_API_KEY" > "$file"; echo "wrote $file" ;;
+    many\ *) for i in $(seq "$(echo "$prompt" | head -n1 | cut -d' ' -f2)"); do echo "$i" > "many-$i.txt"; done; echo "wrote many" ;;
+    leak*) echo "aws = AKIA$(printf 'ABCDEFGH%s' IJKLMNOP)" > leak.txt; echo "leaked" ;;
+    turns*) echo "half done" > partial.txt; echo "Error: Reached max turns (150)"; exit 1 ;;
+    stuck*) echo "Error: Reached max turns (150)"; exit 1 ;;
     copy-image\ *)
         # Copies the first attached image (a "- /path" line) to <file>.
         file=$(echo "$prompt" | head -n1 | cut -d' ' -f2)

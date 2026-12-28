@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_000002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -20,9 +20,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000002) do
     t.text "content_type", null: false
     t.binary "data", null: false
     t.timestamptz "created_at", default: -> { "now()" }, null: false
-    t.index ["agent_run_id", "position"], name: "agent_run_images_agent_run_id_position_key", unique: true
+
     t.check_constraint "\"position\" >= 0", name: "agent_run_images_position_check"
     t.check_constraint "content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])", name: "agent_run_images_content_type_check"
+    t.unique_constraint ["agent_run_id", "position"], name: "agent_run_images_agent_run_id_position_key"
   end
 
   create_table "agent_runs", force: :cascade do |t|
@@ -47,15 +48,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000002) do
     t.text "source_branch"
     t.text "target_branch"
     t.integer "image_count", default: 0, null: false
+    t.text "held_reasons", default: [], null: false, array: true
+    t.jsonb "steps", default: [], null: false
     t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
     t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
     t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
     t.index ["user_id", "created_at"], name: "agent_runs_user_idx", order: { created_at: :desc }
     t.check_constraint "(kind = 'agent'::text) = (provider IS NOT NULL) AND (kind = 'command'::text) = (command_name IS NOT NULL)", name: "agent_runs_kind_fields_check"
     t.check_constraint "(kind = 'promote'::text) = (source_branch IS NOT NULL) AND (kind = 'promote'::text) = (target_branch IS NOT NULL)", name: "agent_runs_promote_fields_check"
-    t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text, 'promote'::text])", name: "agent_runs_kind_check"
+    t.check_constraint "kind = ANY (ARRAY['agent'::text, 'command'::text, 'terminal'::text, 'promote'::text, 'prepare'::text])", name: "agent_runs_kind_check"
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "agent_runs_provider_check"
-    t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
+    t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'held'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
   end
 
   create_table "chat_messages", force: :cascade do |t|
@@ -196,6 +199,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_000002) do
     t.text "live_setup"
     t.text "live_start"
     t.bigint "organization_id", null: false
+    t.text "verify_command"
+    t.text "languages_command"
+    t.text "dependencies_command"
+    t.text "setup_fingerprint"
     t.index ["git_host_id"], name: "projects_git_host_idx"
     t.index ["organization_id"], name: "projects_organization_idx"
     t.index ["repo_name"], name: "projects_repo_name_idx", unique: true

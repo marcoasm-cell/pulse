@@ -54,6 +54,19 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     npm install -g @anthropic-ai/claude-code @google/gemini-cli && \
     npm cache clean --force
 
+# What installing the projects' languages and dependencies needs (see
+# Preparation in the API): mise, which installs the versions each project asks
+# for in its own home, a compiler, and the libraries common gems and packages
+# build against or load.
+ARG MISE_VERSION=v2026.12.21
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y \
+        build-essential pkg-config libpq-dev default-libmysqlclient-dev libsqlite3-dev libyaml-dev libffi-dev \
+        libssl-dev zlib1g-dev libreadline-dev libgmp-dev libxml2-dev libxslt1-dev libvips42 unzip xz-utils && \
+    curl -fsSL https://mise.run | MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH=/usr/local/bin/mise MISE_INSTALL_HELP=0 sh && \
+    mise --version && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
+
 # The servers of the projects' temporary databases (see SandboxDatabases), run
 # inside the sandbox, never as services: no cluster or datadir of their own.
 RUN mkdir -p /etc/postgresql-common/createcluster.d && \

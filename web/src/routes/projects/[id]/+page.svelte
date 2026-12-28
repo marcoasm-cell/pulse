@@ -6,6 +6,7 @@
 	import LiveAppCard from '#lib/LiveAppCard.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import StatusBadge from '#lib/StatusBadge.svelte';
+	import PreparationCard from '#lib/PreparationCard.svelte';
 	import NewTask from '#lib/NewTask.svelte';
 	import RunItem from '#lib/RunItem.svelte';
 	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
@@ -211,6 +212,10 @@
 			>
 		{/each}
 	</div>
+{/if}
+
+{#if project?.status === 'ready'}
+	{#key project.id}<PreparationCard {project} {manages} onchange={load} />{/key}
 {/if}
 
 {#if project}
