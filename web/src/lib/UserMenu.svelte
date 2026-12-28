@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api } from './api';
 	import { initials, message } from './format';
 	import Icon from './Icon.svelte';
+	import OrgLogo from './OrgLogo.svelte';
 	import { session } from './session.svelte';
 
 	let open = $state(false);
@@ -20,20 +20,6 @@
 		error = '';
 		try {
 			await session.switchOrganization(id);
-		} catch (err) {
-			error = message(err);
-			switching = false;
-		}
-	}
-
-	async function createOrganization() {
-		const name = prompt('Name of the new organization')?.trim();
-		if (!name) return;
-		switching = true;
-		error = '';
-		try {
-			const created = await api.createOrganization(name);
-			await session.switchOrganization(created.id);
 		} catch (err) {
 			error = message(err);
 			switching = false;
@@ -65,7 +51,10 @@
 			<span class="avatar">{initials(session.user.name)}</span>
 			<span class="who">
 				<strong>{session.user.name}</strong>
-				<span class="muted">{organization?.name ?? session.user.email}</span>
+				<span class="muted org-line">
+					{#if organization}<OrgLogo org={organization} size={12} />{/if}
+					<span>{organization?.name ?? session.user.email}</span>
+				</span>
 			</span>
 			<span class="chevron"><Icon name="chevron" size={14} /></span>
 		</button>
@@ -86,15 +75,12 @@
 						disabled={switching}
 						onclick={() => switchTo(org.id)}
 					>
-						<Icon name="organization" size={16} />
+						<OrgLogo {org} size={16} />
 						<span class="org-name">{org.name}</span>
 						{#if org.role === 'admin'}<span class="tag">admin</span>{/if}
 						{#if org.id === organization?.id}<span class="tick"><Icon name="check" size={14} /></span>{/if}
 					</button>
 				{/each}
-				<button role="menuitem" disabled={switching} onclick={createOrganization}>
-					<Icon name="plus" size={16} /> New organization
-				</button>
 				{#if error}<span class="err">{error}</span>{/if}
 				<hr />
 				<a role="menuitem" href="/profile"><Icon name="user" size={16} /> Profile</a>
@@ -145,6 +131,11 @@
 	}
 	.who span {
 		font-size: 0.75rem;
+	}
+	.who .org-line {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
 	}
 	.chevron {
 		display: inline-flex;

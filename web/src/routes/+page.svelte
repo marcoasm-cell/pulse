@@ -43,7 +43,7 @@
 	const running = $derived(runs.filter((t) => t.status === 'running'));
 	// Oldest first: that's the order the dispatcher picks them up.
 	const queued = $derived(runs.filter((t) => t.status === 'queued').toReversed());
-	const toReview = $derived(runs.filter((t) => t.status === 'completed' || t.status === 'failed'));
+	const toReview = $derived(runs.filter((t) => t.status === 'completed' || t.status === 'held' || t.status === 'failed'));
 	const recent = $derived(
 		runs
 			.filter((t) => t.finished_at)
@@ -62,7 +62,7 @@
 				project: p,
 				running: own.some((t) => t.status === 'running'),
 				open: own.filter((t) => t.status === 'queued' || t.status === 'running').length,
-				review: own.filter((t) => t.status === 'completed' || t.status === 'failed').length,
+				review: own.filter((t) => t.status === 'completed' || t.status === 'held' || t.status === 'failed').length,
 				last: own.map((t) => t.finished_at ?? t.started_at ?? t.created_at).sort().at(-1) ?? null
 			};
 		})
@@ -107,7 +107,7 @@
 		label="Awaiting review"
 		value={toReview.length}
 		tone="accent"
-		hint="Completed or failed"
+		hint="Completed, held or failed"
 		href="/runs"
 	/>
 	<StatTile

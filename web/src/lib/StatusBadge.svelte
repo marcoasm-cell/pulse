@@ -5,9 +5,9 @@
 	const live = $derived(status === 'running' || status === 'cloning' || status === 'starting');
 </script>
 
-<span class="badge {status}">
+<span class="badge {status.replaceAll(' ', '_')}">
 	{#if live}<span class="pulse-dot"></span>{/if}
-	{status.replace('_', ' ')}
+	{status.replaceAll('_', ' ')}
 </span>
 
 <style>
@@ -40,6 +40,11 @@
 	.rejected {
 		background: var(--err-bg);
 		color: var(--err);
+	}
+	.held,
+	.not_prepared {
+		background: var(--warn-bg);
+		color: var(--warn);
 	}
 	.reviewed,
 	.in_review {

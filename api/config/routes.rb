@@ -20,6 +20,9 @@ Rails.application.routes.draw do
 
     resources :organizations, only: %i[index create update] do
       post "switch", on: :member
+      get "logo", on: :member
+      put "logo", on: :member, action: :update_logo
+      delete "logo", on: :member, action: :destroy_logo
     end
 
     resources :users, only: %i[index show create update destroy]
@@ -34,6 +37,7 @@ Rails.application.routes.draw do
       post "commands/:name/run" => "project_commands#run", constraints: { name: %r{[^/]+} }, format: false
       post "terminal" => "project_terminals#create"
       post "promote" => "project_promotions#create"
+      resource :preparation, only: %i[show create], controller: "project_preparations"
       resource :live, only: %i[show create destroy], controller: "project_live_apps" do
         post "open"
       end

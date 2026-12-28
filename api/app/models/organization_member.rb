@@ -11,7 +11,8 @@ class OrganizationMember < ApplicationRecord
   belongs_to :user
 
   # The organization as its member sees it, with their role in it.
+  # `logo_updated_at` is null without a logo (see Api::OrganizationsController#logo).
   def organization_json
-    { id: organization.id, name: organization.name, role: }
+    { id: organization.id, name: organization.name, role:, logo_updated_at: organization.logo_updated_at }
   end
 end

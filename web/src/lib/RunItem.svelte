@@ -45,6 +45,8 @@
 	// promotions aren't reviewed or continued.
 	const isCommand = $derived(run.kind !== 'agent');
 	const reviewable = $derived(!isCommand && (run.status === 'completed' || run.status === 'failed'));
+	// Its changes aren't on dev until someone approves them.
+	const held = $derived(run.status === 'held');
 
 	async function act(fn: () => Promise<unknown>) {
 		busy = true;
@@ -88,6 +90,8 @@
 					><code class="command"
 						>{run.kind === 'terminal'
 							? 'terminal session'
+							: run.kind === 'prepare'
+								? 'prepare the project'
 							: run.kind === 'promote'
 								? `promote ${run.source_branch} → ${run.target_branch}`
 								: `$ ${run.command_name}`}</code
@@ -112,6 +116,27 @@
 			{#if pending}
 				<button disabled={busy} onclick={() => act(() => api.cancelRun(run.id))}>
 					<Icon name="stop" size={14} /> Cancel
+				</button>
+			{/if}
+			{#if held}
+				<button
+					class="ok"
+					disabled={busy}
+					title="Push its changes to dev"
+					onclick={() => act(() => api.reviewRun(run.id, 'reviewed'))}
+				>
+					<Icon name="check" size={14} /> Approve
+				</button>
+				<button
+					class="danger"
+					disabled={busy}
+					title="Throw its changes away"
+					onclick={() => {
+						if (confirm(`Discard the changes of run #${run.id}? They can't be recovered.`))
+							act(() => api.reviewRun(run.id, 'rejected'));
+					}}
+				>
+					<Icon name="x" size={14} /> Discard
 				</button>
 			{/if}
 			{#if reviewable}
@@ -145,6 +170,14 @@
 			{/if}
 		</div>
 	</div>
+	{#if held}
+		<div class="held-note">
+			<strong>Not on dev yet: check the changes, then approve or discard them.</strong>
+			<ul>
+				{#each run.held_reasons as reason (reason)}<li>{reason}</li>{/each}
+			</ul>
+		</div>
+	{/if}
 	{#if error}<p class="error">{error}</p>{/if}
 	{#if continuing}
 		<form class="continue fade-up" onsubmit={sendFollowUp}>
@@ -213,6 +246,22 @@
 	}
 	.failed {
 		border-left-color: var(--err);
+	}
+	.held {
+		border-left-color: var(--warn);
+	}
+	.held-note {
+		margin: 0.5rem 0 0 1.4rem;
+		padding: 0.5rem 0.75rem;
+		border-radius: 6px;
+		background: var(--warn-bg);
+		color: var(--warn);
+		font-size: 0.85rem;
+		overflow-wrap: anywhere;
+	}
+	.held-note ul {
+		margin: 0.25rem 0 0;
+		padding-left: 1.2rem;
 	}
 	@keyframes glow {
 		50% {

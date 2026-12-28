@@ -11,6 +11,8 @@
 	--ok-bg: #dcfce7;
 	--info: #1d4ed8;
 	--info-bg: #dbeafe;
+	--warn: #92400e;
+	--warn-bg: #fef3c7;
 	--err: #b91c1c;
 	--err-bg: #fee2e2;
 	color-scheme: light dark;
@@ -30,6 +32,8 @@
 		--ok-bg: #14532d;
 		--info: #93c5fd;
 		--info-bg: #1e3a8a;
+		--warn: #fcd34d;
+		--warn-bg: #78350f;
 		--err: #fca5a5;
 		--err-bg: #7f1d1d;
 	}

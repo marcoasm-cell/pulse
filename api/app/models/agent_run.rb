@@ -1,15 +1,18 @@
 class AgentRun < ApplicationRecord
-  enum :status, %w[queued running completed failed cancelled reviewed rejected].index_by(&:itself)
+  enum :status, %w[queued running completed held failed cancelled reviewed rejected].index_by(&:itself)
   # An agent run sends `prompt` to a provider's CLI and commits what it changed;
   # a command run runs one of the project's commands (`command_name`, its
   # command line in `prompt`) and keeps nothing; a terminal run is a web
   # terminal session (see TerminalSession), which keeps nothing either; a
   # promote run merges `source_branch` into `target_branch` on the remote (see
-  # Git.promote).
-  enum :kind, %w[agent command terminal promote].index_by(&:itself)
+  # Git.promote); a prepare run installs what the project needs, in `steps`
+  # (see Preparation).
+  enum :kind, %w[agent command terminal promote prepare].index_by(&:itself)
 
-  # Statuses a finished run can be reviewed from.
-  REVIEWABLE = %w[completed failed].freeze
+  # Statuses a finished run can be reviewed from. A `held` run's changes aren't
+  # on `dev` yet, for the reasons in `held_reasons`: reviewing it puts them
+  # there and rejecting it drops them (see HeldRun).
+  REVIEWABLE = %w[completed held failed].freeze
 
   belongs_to :user
   belongs_to :project
@@ -48,8 +51,8 @@ class AgentRun < ApplicationRecord
     )
   end
 
-  def finish!(status, result: nil, error: nil, commit_sha: nil)
-    update!(status:, result:, error:, commit_sha:, process_id: nil, finished_at: Time.current)
+  def finish!(status, result: nil, error: nil, commit_sha: nil, held_reasons: [])
+    update!(status:, result:, error:, commit_sha:, held_reasons:, process_id: nil, finished_at: Time.current)
     task&.run_finished!(self)
   end
 end

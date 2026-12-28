@@ -87,7 +87,12 @@ module Git
   # Throws away uncommitted changes, untracked files and unpushed commits: back
   # to `origin/<branch>` as last fetched. Doesn't touch the remote.
   def discard(dir, branch)
-    run(dir, NO_AUTH, "reset", "--hard", "origin/#{branch}", what: "reset")
+    reset(dir, "origin/#{branch}")
+  end
+
+  # The working copy exactly as in `rev`.
+  def reset(dir, rev)
+    run(dir, NO_AUTH, "reset", "--hard", rev, what: "reset")
     run(dir, NO_AUTH, "clean", "-fd", what: "clean")
   end
 
@@ -110,6 +115,81 @@ module Git
     [ run(dir, NO_AUTH, "show", "--format=", "--find-renames", "--numstat", "-z", sha, what: "show --numstat", strip: false),
       run(dir, NO_AUTH, "show", "--format=", "--find-renames", "--patch", "--no-color", "--no-ext-diff", sha,
         what: "show --patch", strip: false) ]
+  end
+
+  # The files changed between two commits: [status, path] each, or
+  # [status, old path, new path] for a rename; status is git's letter.
+  def changes(dir, from, to)
+    fields = run(dir, NO_AUTH, "diff", "--name-status", "--find-renames", "-z", from, to, what: "diff --name-status",
+      strip: false).force_encoding(Encoding::UTF_8).scrub.split("\0")
+    changes = []
+    until fields.empty?
+      status = fields.shift[0]
+      changes << [ status, *fields.shift(status.in?(%w[R C]) ? 2 : 1) ]
+    end
+    changes
+  end
+
+  # What changed between two commits, without context lines.
+  def patch(dir, from, to)
+    run(dir, NO_AUTH, "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
+      "--src-prefix=a/", "--dst-prefix=b/", from, to, what: "diff", strip: false)
+  end
+
+  # Points the local branch `name` (not the one checked out) at `sha`.
+  def set_branch(dir, name, sha)
+    run(dir, NO_AUTH, "branch", "--force", "--no-track", name, sha, what: "branch #{name}")
+  end
+
+  def delete_branch(dir, name)
+    run(dir, NO_AUTH, "branch", "-D", name, what: "branch -D #{name}") if resolve(dir, "refs/heads/#{name}")
+  end
+
+  # Applies the commits of `sha` that HEAD doesn't have to the working copy,
+  # without committing them. Fails, naming the files, on conflicts.
+  def apply(dir, sha)
+    base = run(dir, NO_AUTH, "merge-base", "HEAD", sha, what: "merge-base")
+    cherry_pick(dir, "--no-commit", "#{base}..#{sha}")
+  end
+
+  # Puts the commits of `sha` that `origin/<branch>` doesn't have on top of it
+  # and pushes them. In a worktree of its own when they need rebasing, so a run
+  # using the working copy isn't disturbed. Fails without pushing anything on
+  # conflicts, or when the branch moves meanwhile. Returns the pushed SHA.
+  def land(dir, sha, branch, auth, committer:)
+    run(dir, auth, "fetch", "origin", "+refs/heads/#{branch}:refs/remotes/origin/#{branch}", what: "fetch #{branch}")
+    target = resolve(dir, "refs/remotes/origin/#{branch}")
+    unless ancestor?(dir, target, sha)
+      base = run(dir, NO_AUTH, "merge-base", target, sha, what: "merge-base")
+      sha = in_worktree(dir, target) do |tree|
+        cherry_pick(tree, "#{base}..#{sha}", env: committer.env("COMMITTER"))
+        run(tree, NO_AUTH, "rev-parse", "HEAD", what: "rev-parse")
+      end
+    end
+    run(dir, auth, "push", "origin", "#{sha}:refs/heads/#{branch}", what: "push #{branch}")
+    sha
+  end
+
+  # Yields a temporary checkout of `sha` that shares the clone's objects.
+  def in_worktree(dir, sha)
+    Dir.mktmpdir("pulse-worktree") do |tmp|
+      tree = File.join(tmp, "tree")
+      run(dir, NO_AUTH, "worktree", "add", "--quiet", "--detach", tree, sha, what: "worktree add")
+      begin
+        yield tree
+      ensure
+        run(dir, NO_AUTH, "worktree", "remove", "--force", tree, what: "worktree remove")
+      end
+    end
+  end
+
+  def cherry_pick(dir, *args, env: {})
+    run(dir, NO_AUTH, "cherry-pick", *args, what: "cherry-pick", env:)
+  rescue Error
+    files = run(dir, NO_AUTH, "diff", "--name-only", "--diff-filter=U", what: "diff").split("\n")
+    raise if files.empty?
+
+    raise Error, "the changes conflict with what's on the branch now, in #{files.first(20).join(", ")}"
   end
 
   # Fetches the commit `sha` when the clone doesn't have it.
@@ -138,6 +218,15 @@ module Git
   # `git ls-tree --long` of the tree at `<sha>:<path>`, raw (-z).
   def ls_tree(dir, sha, path)
     run(dir, NO_AUTH, "ls-tree", "-z", "--long", "--end-of-options", "#{sha}:#{path}", what: "ls-tree", strip: false)
+  end
+
+  # Every file at `sha`: its path => its blob's SHA.
+  def files(dir, sha)
+    run(dir, NO_AUTH, "ls-tree", "-r", "-z", "--end-of-options", sha, what: "ls-tree", strip: false)
+      .force_encoding(Encoding::UTF_8).scrub.split("\0").to_h do |entry|
+        info, path = entry.split("\t", 2)
+        [ path, info.split.last ]
+      end
   end
 
   # A file's bytes at `<sha>:<path>`.

@@ -20,9 +20,10 @@
 		{ href: '/runs', label: 'Runs', icon: 'runs' },
 		{ href: '/chats', label: 'Chat', icon: 'chat' },
 		{ href: '/projects', label: 'Projects', icon: 'projects' },
-		{ href: '/users', label: 'Users', icon: 'users', admin: true }
+		{ href: '/users', label: 'Users', icon: 'users', admin: true },
+		{ href: '/organizations', label: 'Organizations', icon: 'organization', admin: true }
 	] as const;
-	// Only admins see the users.
+	// Only admins see the users and organizations.
 	const visibleNav = $derived(nav.filter((item) => !('admin' in item) || session.user?.admin));
 
 	// Queued/running counts for the sidebar, refreshed in the background.
@@ -36,7 +37,7 @@
 
 	$effect(() => {
 		if (!session.token && page.url.pathname !== '/login') goto('/login');
-		else if (session.user && !session.user.admin && active('/users')) goto('/');
+		else if (session.user && !session.user.admin && (active('/users') || active('/organizations'))) goto('/');
 	});
 
 	$effect(() => {

@@ -27,9 +27,9 @@ class Task < ApplicationRecord
     update!(status: "in_progress") if todo?
   end
 
-  # Its run finished: completed runs are ready for review.
+  # Its run finished: completed (and held) runs are ready for review.
   def run_finished!(run)
-    update!(status: "in_review") if run.completed? && in_progress?
+    update!(status: "in_review") if (run.completed? || run.held?) && in_progress?
   end
 
   # Its run was reviewed (done) or rejected (back to do).

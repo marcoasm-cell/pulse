@@ -43,6 +43,36 @@ class OrganizationsTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "admins set the organization's logo, members see it" do
+    png = "\x89PNG\r\n\x1a\nlogo".b
+    get "/api/organizations/#{@home.id}/logo", headers: auth(@token)
+    assert_response :not_found
+
+    put "/api/organizations/#{@home.id}/logo", params: { data: "data:image/svg+xml;base64,PHN2Zy8+" }, headers: auth(@token), as: :json
+    assert_response :bad_request
+    put "/api/organizations/#{@home.id}/logo", params: { data: "data:image/png;base64,#{Base64.strict_encode64(png)}" },
+      headers: auth(@token), as: :json
+    assert_response :success
+    assert response.parsed_body["logo_updated_at"]
+    get "/api/me", headers: auth(@token)
+    assert response.parsed_body.dig("organization", "logo_updated_at")
+
+    # Members see it but can't change it.
+    User.register!(email: "bo@example.com", name: "Bo", password: "password123")
+    join("bo@example.com", @home)
+    post "/api/auth/login", params: { email: "bo@example.com", password: "password123" }, as: :json
+    bo_token = response.parsed_body["token"]
+    get "/api/organizations/#{@home.id}/logo", headers: auth(bo_token)
+    assert_equal [ "image/png", png ], [ response.media_type, response.body.b ]
+    delete "/api/organizations/#{@home.id}/logo", headers: auth(bo_token)
+    assert_response :forbidden
+
+    delete "/api/organizations/#{@home.id}/logo", headers: auth(@token)
+    assert_nil response.parsed_body["logo_updated_at"]
+    get "/api/organizations/#{@home.id}/logo", headers: auth(@token)
+    assert_response :not_found
+  end
+
   test "projects, credentials and chats are per organization" do
     post "/api/organizations", params: { name: "Acme" }, headers: auth(@token), as: :json
     acme = Organization.find(response.parsed_body["id"])

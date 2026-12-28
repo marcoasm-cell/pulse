@@ -54,8 +54,9 @@ class Api::ProjectsController < Api::BaseController
     render json: project, status: :accepted
   end
 
-  # PATCH {name?, git_host_id?, commands?, databases?, live_setup?, live_start?,
-  # task_tracker?, task_tracker_id?}: commands ([{name, command}]) replaces the
+  # PATCH {name?, git_host_id?, commands?, verify_command?, databases?,
+  # live_setup?, live_start?, task_tracker?, task_tracker_id?}: verify_command is
+  # run on an agent's changes before they're pushed; commands ([{name, command}]) replaces the
   # project's commands; databases (["postgres", "mysql"]) its temporary
   # databases; live_setup and live_start how its live app starts. Renames the
   # project, switches the git host it uses (one of the owner's, checked against
@@ -81,6 +82,7 @@ class Api::ProjectsController < Api::BaseController
         bad_request!("temporary databases need the sandbox ([sandbox] in the config)")
       end
     end
+    project.verify_command = params[:verify_command] if params.key?(:verify_command)
     project.live_setup = params[:live_setup] if params.key?(:live_setup)
     project.live_start = params[:live_start] if params.key?(:live_start)
     project.assign_attributes(task_tracker_params) if params.key?(:task_tracker)

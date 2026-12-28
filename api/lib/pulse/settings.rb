@@ -19,9 +19,12 @@ module Pulse
     DEFAULT_AGENT_INSTRUCTIONS = <<~TEXT.freeze
       You are running as an agent for a developer using Pulse, inside a project's git repository.
       This run is non-interactive: you cannot ask questions, so make reasonable assumptions and state them in your final reply. The developer reads that reply and can start a follow-up run.
-      Keep changes small and focused, and follow the existing code style.
-      Do not commit, push, or switch branches: Pulse commits every file left in the project folder and pushes it when you finish. Do not leave temporary files behind, and do not change files outside the project folder.
-      End with a short summary of what you changed and anything left unfinished.
+      Do only what was asked, with small and focused changes that follow the existing code style. Don't refactor, rename or fix anything else you come across: mention it in your final reply.
+      Never delete, skip or weaken tests to make them pass.
+      Check your changes when you can (tests, type checks, a build). If the same problem still isn't solved after 3 attempts, stop: undo what didn't work and explain what's blocking you, instead of trying unrelated workarounds.
+      Unless the task is about them, leave deployment, CI and environment files alone. Never write passwords, tokens or keys to files.
+      Do not commit, push, or switch branches: Pulse commits every file left in the project folder when you finish, checks the changes and pushes them, or holds them for the developer to approve. Do not leave temporary files behind, and do not change files outside the project folder.
+      End with a short summary of what you changed, what you tested and what you couldn't test, and anything left unfinished.
     TEXT
 
     ProviderCommand = Data.define(:command, :args)
@@ -32,17 +35,30 @@ module Pulse
     SandboxSettings = Data.define(:enabled, :bwrap, :paths, :homes_dir)
 
     # Live apps (see LiveApps): each project's on https://<slug>.<domain>, off
-    # without a domain. `dir` holds their checkouts, one per project.
-    LiveSettings = Data.define(:domain, :scheme, :max_apps, :idle_minutes, :start_timeout_seconds, :dir) do
+    # without a domain. `port` is for browsers reaching Pulse on another than the
+    # scheme's (development). `dir` holds their checkouts, one per project.
+    LiveSettings = Data.define(:domain, :scheme, :port, :max_apps, :idle_minutes, :start_timeout_seconds, :dir) do
       def enabled? = !domain.nil?
 
-      def url(slug) = "#{scheme}://#{slug}.#{domain}"
+      def url(slug) = "#{scheme}://#{slug}.#{domain}#{":#{port}" if port}"
     end
+
+    # What keeps an agent run in check. Claude Code stops after `max_turns` or
+    # `max_budget_usd`; changes over `max_files` or `max_deletions`, to
+    # `protected_paths` (globs) or with what looks like a secret are held for
+    # someone to approve (see RunGuard). 0 turns a limit off.
+    RunSettings = Data.define(:max_turns, :max_budget_usd, :max_files, :max_deletions, :protected_paths, :check_secrets)
+
+    # Files that decide how a project is built, deployed or configured.
+    DEFAULT_PROTECTED_PATHS = %w[
+      .github/**/* .gitea/**/* .forgejo/**/* .gitlab-ci.yml **/deploy.sh **/Dockerfile* **/docker-compose*.{yml,yaml}
+      **/compose.{yml,yaml} **/compose.*.{yml,yaml} **/.env*
+    ].freeze
 
     attr_reader :path, :listen, :database_url, :encryption_key, :jwt_secret, :jwt_ttl_hours,
       :allow_registration, :projects_dir, :dispatch, :dispatch_cron, :max_parallel_runs,
       :run_timeout_minutes, :git_author_name, :git_author_email, :providers, :agent_instructions, :sandbox,
-      :cors_origins, :live
+      :cors_origins, :live, :runs
 
     def self.current
       @current ||= load(ENV["PULSE_CONFIG"] || DEFAULT_PATHS.fetch(env))
@@ -99,6 +115,7 @@ module Pulse
       # mobile apps, which always are.
       @cors_origins = Array(data.fetch("cors_origins", []))
       @live = live_settings(data.fetch("live", {}), path)
+      @runs = run_settings(data.fetch("runs", {}))
 
       raise ArgumentError, "jwt_secret must be at least 32 characters" if jwt_secret.length < 32
     end
@@ -131,11 +148,22 @@ module Pulse
         LiveSettings.new(
           domain:,
           scheme:,
+          port: section["port"],
           max_apps: section.fetch("max_apps", 3),
           idle_minutes: section.fetch("idle_minutes", 60),
           start_timeout_seconds: section.fetch("start_timeout_seconds", 600),
           dir: Pathname(section.fetch("dir") { projects_dir.parent.join("live").to_s }).expand_path(base)
         )
+      end
+
+      def run_settings(section)
+        limits = { max_turns: 150, max_budget_usd: 20, max_files: 40, max_deletions: 10 }.to_h do |name, default|
+          value = section.fetch(name.to_s, default)
+          raise ArgumentError, "[runs] #{name} must be a number, 0 for no limit" unless value.is_a?(Numeric) && value >= 0
+          [ name, value ]
+        end
+        RunSettings.new(**limits, protected_paths: Array(section.fetch("protected_paths", DEFAULT_PROTECTED_PATHS)),
+          check_secrets: section.fetch("check_secrets", true))
       end
 
       # Extra `args` are added before the prompt, e.g. permission flags.

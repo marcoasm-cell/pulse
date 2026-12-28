@@ -7,6 +7,8 @@ export type RunStatus =
   | "queued"
   | "running"
   | "completed"
+  // Finished, but its changes wait for someone to approve them (held_reasons).
+  | "held"
   | "failed"
   | "cancelled"
   | "reviewed"
@@ -20,6 +22,8 @@ export interface Organization {
   id: number;
   name: string;
   role: "admin" | "member";
+  // When its logo last changed; null without one (see api.organizationLogo).
+  logo_updated_at: string | null;
 }
 
 export interface User {
@@ -93,6 +97,8 @@ export interface Project {
   // Temporary databases started in the sandbox of every run, terminal and live
   // app, empty each time; the first is DATABASE_URL.
   databases: DatabaseEngine[];
+  // Run on an agent's changes before they're pushed; when it fails they're held.
+  verify_command: string | null;
   // How its live app starts: live_setup (optional), then live_start, which
   // must listen on $PORT. No live app without live_start.
   live_setup: string | null;
@@ -139,6 +145,7 @@ export interface ProjectInput {
   name?: string;
   // Replaces the project's commands.
   commands?: ProjectCommand[];
+  verify_command?: string | null;
   databases?: DatabaseEngine[];
   live_setup?: string | null;
   live_start?: string | null;
@@ -157,7 +164,7 @@ export interface AgentRun {
   // An agent run sends the prompt to a provider; a command run runs one of the
   // project's commands (command_name), its command line in prompt; a promote
   // run merges source_branch into target_branch on the remote.
-  kind: "agent" | "command" | "terminal" | "promote";
+  kind: "agent" | "command" | "terminal" | "promote" | "prepare";
   command_name: string | null;
   source_branch: string | null;
   target_branch: string | null;
@@ -169,6 +176,10 @@ export interface AgentRun {
   provider: Provider | null;
   model: string | null;
   commit_sha: string | null;
+  // Why its changes were held instead of pushed to dev; empty otherwise.
+  held_reasons: string[];
+  // What a prepare run does, in order; empty for the others.
+  steps: PreparationStep[];
   // The provider conversation; a follow-up run resumes it (Claude Code only).
   session_id: string | null;
   // The Pulse task it works on.
@@ -178,6 +189,34 @@ export interface AgentRun {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export interface PreparationStep {
+  name: "languages" | "dependencies" | "tests";
+  command: string;
+  // Still queued once the run is over: it was never reached.
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  output?: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface PreparationCommands {
+  languages_command: string | null;
+  dependencies_command: string | null;
+  test_command: string | null;
+  databases: DatabaseEngine[];
+}
+
+// How a project is got ready for agents: the saved commands, or the proposed
+// ones before the first time.
+export interface Preparation extends PreparationCommands {
+  // Read from the repository's files; null when it isn't cloned.
+  proposal: (PreparationCommands & { notes: string[] }) | null;
+  // Whether its languages and dependencies are installed.
+  prepared: boolean;
+  // The last preparation.
+  run: AgentRun | null;
 }
 
 export type RunImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
@@ -451,6 +490,19 @@ export const api = {
   // A new token, for working in that organization.
   switchOrganization: (id: number) =>
     request<AuthResponse>("POST", `/organizations/${id}/switch`),
+  // Admins only. `data` is a data: URL (PNG, JPEG, GIF or WebP, up to 1 MB).
+  setOrganizationLogo: (id: number, data: string) =>
+    request<Organization>("PUT", `/organizations/${id}/logo`, { data }),
+  removeOrganizationLogo: (id: number) =>
+    request<Organization>("DELETE", `/organizations/${id}/logo`),
+  // Its logo as a blob: URL to revoke when done with it.
+  organizationLogo: async (id: number) => {
+    const res = await fetch(apiUrl(`/api/organizations/${id}/logo`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
 
   // The current organization's users (admins only).
   users: () => request<User[]>("GET", "/users"),
@@ -494,6 +546,12 @@ export const api = {
   // Queues a promotion: dev → staging, staging (default) or dev → main.
   promote: (projectId: number, to: "staging" | "main", from?: "dev" | "staging") =>
     request<AgentRun>("POST", `/projects/${projectId}/promote`, { to, from }),
+  preparation: (projectId: number) =>
+    request<Preparation>("GET", `/projects/${projectId}/preparation`),
+  // Saves the commands and queues a run of them; the tests become the project's
+  // verify_command once they pass.
+  prepare: (projectId: number, p: PreparationCommands) =>
+    request<Preparation>("POST", `/projects/${projectId}/preparation`, p),
   liveApp: (projectId: number) => request<LiveApp>("GET", `/projects/${projectId}/live`),
   // Starts the live app, or restarts it on the latest dev.
   startLiveApp: (projectId: number) => request<LiveApp>("POST", `/projects/${projectId}/live`),
@@ -571,6 +629,7 @@ export const api = {
   runDiff: (id: number) => request<RunDiff>("GET", `/agent_runs/${id}/diff`),
   cancelRun: (id: number) =>
     request<AgentRun>("POST", `/agent_runs/${id}/cancel`),
+  // On a held run, reviewed pushes its changes to dev and rejected drops them.
   reviewRun: (id: number, status: "reviewed" | "rejected") =>
     request<AgentRun>("POST", `/agent_runs/${id}/review`, { status }),
 
