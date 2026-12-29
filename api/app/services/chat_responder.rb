@@ -12,7 +12,7 @@ class ChatResponder
   INSTRUCTIONS = <<~TEXT.strip.freeze
     You are chatting with a developer using Pulse about the project in the current folder: a clone of its git repository, on its `dev` branch.
     This is a conversation, not a run: answer questions, explain the code, discuss ideas and help plan work. Read the files you need to give accurate answers.
-    Do not create, change or delete files, and do not commit, push or switch branches: the folder is read-only. When changes are needed, describe them; the developer can start a run in Pulse to make them.
+    Do not create, change or delete files, and do not commit, push or switch branches: the folder is read-only. When changes are needed, describe them; when the developer agrees, they can press Run in this chat to have you make them.
     Reply in the language the developer writes in, using Markdown.
   TEXT
 
@@ -25,11 +25,6 @@ class ChatResponder
 
   # Claude Code tools a chat can't use: it only reads the project.
   CLAUDE_READ_ONLY_ARGS = %w[--disallowedTools=Edit,Write,NotebookEdit].freeze
-
-  # How many earlier messages are sent as text when the conversation can't be
-  # resumed, and how much of each one.
-  MAX_CONTEXT_MESSAGES = 20
-  MAX_CONTEXT_MESSAGE_BYTES = 8 * 1024
 
   # Not wrapped in the Rails executor: a reply can take long (see AgentRunner.start).
   def self.start(reply)
@@ -59,16 +54,44 @@ class ChatResponder
     project = chat.project
     parts = project ? [ INSTRUCTIONS, "Project: #{project.name} (#{project.repo_url})" ] : [ GENERAL_INSTRUCTIONS ]
     if history.any?
-      ctx = +"The conversation so far, oldest first:\n"
-      history.each do |m|
-        ctx << "\n## #{m.user? ? "Developer" : "You"}\n#{AgentRunner.tail(m.content, MAX_CONTEXT_MESSAGE_BYTES)}\n"
-      end
-      parts << ctx
+      parts << Chat.history_text(history)
+      parts.concat(run_notes(chat, message))
       parts << "## New message\n#{message.content}"
     else
       parts << message.content
     end
     parts.join("\n\n")
+  end
+
+  # The message sent when resuming the conversation.
+  def self.resume_prompt(chat, message)
+    [ *run_notes(chat, message), message.content ].join("\n\n")
+  end
+
+  # What the agent has to know about the runs started from the chat since its
+  # last reply: how they ended, and that it's a conversation again.
+  def self.run_notes(chat, message)
+    earlier = chat.messages.where(id: ...message.id)
+    replied = earlier.assistant.completed.where(agent_run_id: nil).last&.id || 0
+    runs = earlier.where(id: (replied + 1)..).where.not(agent_run_id: nil).includes(:agent_run).map(&:agent_run)
+    return [] if runs.empty?
+
+    [ "#{runs.map { |run| run_note(run) }.join("\n")}\nThis is the conversation again, not a run: the folder is read-only, " \
+      "so don't change files. They may have changed since you read them." ]
+  end
+
+  def self.run_note(run)
+    outcome = case run.status
+    when "held"
+      "Pulse held its changes, which aren't on `dev` or in the folder until the developer approves them, because #{run.held_reasons.join("; ")}."
+    when "failed" then "it failed and its changes were reverted: #{run.error}"
+    when "cancelled" then "it was cancelled and its changes were reverted."
+    when "rejected"
+      run.commit_sha ? "its changes were pushed to `dev` (#{run.commit_sha.first(7)}), but the developer rejected them." : "the developer rejected it; it left no changes on `dev`."
+    else
+      run.commit_sha ? "its changes were pushed to `dev` (#{run.commit_sha.first(7)})." : "it finished; it has no changes of its own on `dev`."
+    end
+    "Run ##{run.id}, started from this conversation, is over: #{outcome}"
   end
 
   def initialize(reply)
@@ -103,7 +126,7 @@ class ChatResponder
       if claude && @chat.session_id
         begin
           session = SecureRandom.uuid
-          output = run_provider(message.content, session:, resume: @chat.session_id)
+          output = run_provider(self.class.resume_prompt(@chat, message), session:, resume: @chat.session_id)
           @chat.update_column(:session_id, session)
           return output
         rescue AgentRunner::Cancelled
@@ -116,15 +139,9 @@ class ChatResponder
       end
 
       session = SecureRandom.uuid if claude
-      output = run_provider(self.class.build_prompt(@chat, message, history(message)), session:)
+      output = run_provider(self.class.build_prompt(@chat, message, @chat.history(message)), session:)
       @chat.update_column(:session_id, session) if session
       output
-    end
-
-    # The finished messages before `message`, oldest first.
-    def history(message)
-      @chat.messages.where(id: ...message.id).where(status: "completed")
-        .where.not(content: "").reorder(id: :desc).limit(MAX_CONTEXT_MESSAGES).to_a.reverse
     end
 
     def run_provider(prompt, session: nil, resume: nil)

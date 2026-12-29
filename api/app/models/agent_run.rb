@@ -20,6 +20,9 @@ class AgentRun < ApplicationRecord
   belongs_to :parent_run, class_name: "AgentRun", optional: true
   # The Pulse task it works on; its status follows the run (see Task).
   belongs_to :task, optional: true
+  # The chat message that shows it, when it was started from a chat (see Chat#run!).
+  has_one :chat_message
+  has_one :chat, through: :chat_message
   # Attached to the prompt, `image_count` of them; deleted with the run (ON DELETE CASCADE).
   has_many :images, -> { order(:position) }, class_name: "AgentRunImage"
 
@@ -52,7 +55,10 @@ class AgentRun < ApplicationRecord
   end
 
   def finish!(status, result: nil, error: nil, commit_sha: nil, held_reasons: [])
-    update!(status:, result:, error:, commit_sha:, held_reasons:, process_id: nil, finished_at: Time.current)
+    transaction do
+      update!(status:, result:, error:, commit_sha:, held_reasons:, process_id: nil, finished_at: Time.current)
+      chat_message&.run_finished!(self)
+    end
     task&.run_finished!(self)
   end
 end

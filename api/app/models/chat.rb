@@ -1,9 +1,23 @@
 # A conversation with the agent, outside of runs: about a project (the agent
 # reads its clone, read-only, and answers; nothing is committed) or a general
 # one, about no project (see #general?). Only the user who started it sees it.
-# See ChatResponder.
+# See ChatResponder. What was discussed is carried out by a run that continues
+# the conversation (see #run!).
 class Chat < ApplicationRecord
   MAX_TITLE_LENGTH = 120
+
+  # The agent is replying, or a run started from the chat isn't over.
+  class Busy < StandardError; end
+
+  # A run's prompt when the user adds no instructions of their own.
+  DEFAULT_RUN_PROMPT = "Implement what we discussed"
+
+  # How many earlier messages are sent as text when the conversation can't be
+  # resumed, how much of each one and of all of them (a program's argument can
+  # have at most 128 KB).
+  MAX_CONTEXT_MESSAGES = 20
+  MAX_CONTEXT_MESSAGE_BYTES = 8 * 1024
+  MAX_CONTEXT_BYTES = 64 * 1024
 
   # Where a general chat's agent works: an empty folder of the user's, read-only
   # (Sandbox only needs an `id` for its home and a `dir`).
@@ -57,10 +71,54 @@ class Chat < ApplicationRecord
     messages.pending.last
   end
 
-  # Adds the user's message and a pending reply, and starts writing it.
-  # Raises ActiveRecord::RecordNotUnique when a reply is already pending.
+  # The run started from it that's queued or in progress, if any.
+  def active_run
+    messages.of_active_runs.last&.agent_run
+  end
+
+  # The last run started from it.
+  def last_run
+    messages.where.not(agent_run_id: nil).last&.agent_run
+  end
+
+  # The finished messages before `message`, oldest first.
+  def history(message)
+    messages.where(id: ...message.id).where(status: "completed")
+      .where.not(content: "").reorder(id: :desc).limit(MAX_CONTEXT_MESSAGES).to_a.reverse
+  end
+
+  # `history` as text, for a conversation that can't be resumed: the latest that fit.
+  def self.history_text(history)
+    size = 0
+    parts = history.reverse.map { |m| "## #{m.user? ? "Developer" : "You"}\n#{AgentRunner.tail(m.content, MAX_CONTEXT_MESSAGE_BYTES)}\n" }
+      .take_while { |part| (size += part.bytesize) <= MAX_CONTEXT_BYTES }
+    "The conversation so far, oldest first:\n\n#{parts.reverse.join("\n")}"
+  end
+
+  # Queues a run that carries out what was discussed, with `instructions` (if
+  # any) as its prompt: it resumes this conversation, which waits for it and
+  # goes on from there. A general chat becomes one about `project`. Raises Busy.
+  def run!(instructions, project: self.project)
+    with_lock do
+      raise Busy if pending_reply || active_run
+
+      # The general chats' sessions are in another sandbox home.
+      update!(project:, session_id: nil) if general?
+      prompt = instructions.presence || DEFAULT_RUN_PROMPT
+      # Its parent's changes are restored if they're still held.
+      run = AgentRun.create!(user_id:, project:, parent_run: last_run, prompt:, provider:, model:, private_session: true)
+      messages.create!(role: "user", content: prompt)
+      messages.create!(role: "assistant", agent_run: run)
+      touch
+      run
+    end
+  end
+
+  # Adds the user's message and a pending reply, and starts writing it. Raises Busy.
   def ask!(text)
-    reply = transaction do
+    reply = with_lock do
+      raise Busy if pending_reply || active_run
+
       messages.create!(role: "user", content: text)
       touch
       messages.create!(role: "assistant", status: "pending")
@@ -74,9 +132,9 @@ class Chat < ApplicationRecord
     json = {
       id:, organization_id:, user_id:, project_id:, title:, provider:, model:, session_id:,
       replying: messages.loaded? ? messages.any?(&:pending?) : messages.pending.exists?,
-      created_at:, updated_at:
+      running: messages.of_active_runs.exists?, created_at:, updated_at:
     }
-    json[:messages] = messages.map(&:as_json) if options&.dig(:messages)
+    json[:messages] = messages.includes(:agent_run).map(&:as_json) if options&.dig(:messages)
     json
   end
 

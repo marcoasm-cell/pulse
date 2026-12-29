@@ -55,15 +55,39 @@ class Api::ChatsController < Api::BaseController
   def message
     text = message_param
     chat = current_chats.find(params[:id])
-    conflict!("the agent is still replying; wait or stop it first") if chat.pending_reply
+    not_busy!(chat)
     if chat.project && !chat.project.ready?
       conflict!("project is #{chat.project.status}; its repository isn't cloned")
     end
 
     begin
       chat.ask!(text)
-    rescue ActiveRecord::RecordNotUnique
-      conflict!("the agent is still replying; wait or stop it first")
+    rescue Chat::Busy
+      conflict!("the agent is still working; wait or stop it first")
+    end
+    render json: chat_json(chat.reload), status: :created
+  end
+
+  # POST {instructions?, project_id?}: queues a run that carries out what was
+  # discussed, continuing the conversation (see Chat#run!). A general chat needs
+  # the project_id, and is about that project from then on.
+  def run
+    chat = current_chats.find(params[:id])
+    not_busy!(chat)
+    instructions = string_param(:instructions).to_s.strip
+    bad_request!("instructions can be at most #{MAX_MESSAGE_LENGTH} characters") if instructions.length > MAX_MESSAGE_LENGTH
+    project = chat.project
+    if chat.general?
+      project = current_projects.find_by(id: params.require(:project_id)) or bad_request!("project not found")
+    elsif params[:project_id].present? && params[:project_id].to_i != project.id
+      bad_request!("the chat is about another project")
+    end
+    conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
+
+    begin
+      chat.run!(instructions, project:)
+    rescue Chat::Busy
+      conflict!("the agent is still working; wait or stop it first")
     end
     render json: chat_json(chat.reload), status: :created
   end
@@ -79,7 +103,7 @@ class Api::ChatsController < Api::BaseController
 
   def destroy
     chat = current_chats.find(params[:id])
-    conflict!("the agent is still replying; stop it first") if chat.pending_reply
+    not_busy!(chat)
     chat.destroy!
     head :no_content
   end
@@ -87,6 +111,13 @@ class Api::ChatsController < Api::BaseController
   private
     def current_chats
       Chat.visible_to(current_user, current_organization)
+    end
+
+    def not_busy!(chat)
+      conflict!("the agent is still replying; wait or stop it first") if chat.pending_reply
+      if (run = chat.active_run)
+        conflict!("run ##{run.id} is #{run.status}; wait for it or cancel it first")
+      end
     end
 
     def chat_json(chat)
