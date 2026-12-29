@@ -54,6 +54,7 @@ Rails.application.routes.draw do
 
     resources :chats, only: %i[index show create update destroy] do
       post "messages", on: :member, action: :message
+      post "run", on: :member
       post "cancel", on: :member
     end
 

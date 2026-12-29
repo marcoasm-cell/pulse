@@ -14,8 +14,7 @@
 	let loaded = $state(false);
 	let error = $state('');
 	let filter = $state<Filter>('all');
-	// "Run" on the Tasks page links here with the task as the prompt; a chat's
-	// "Run instead" with its project too.
+	// "Run" on the Tasks page links here with the task as the prompt.
 	let form = $state({
 		project_id: Number(page.url.searchParams.get('project')) || 0,
 		prompt: page.url.searchParams.get('prompt') ?? ''

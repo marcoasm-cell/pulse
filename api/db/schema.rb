@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -50,6 +50,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_000003) do
     t.integer "image_count", default: 0, null: false
     t.text "held_reasons", default: [], null: false, array: true
     t.jsonb "steps", default: [], null: false
+    t.boolean "private_session", default: false, null: false
     t.index ["project_id", "created_at"], name: "agent_runs_queue_idx", where: "(status = 'queued'::text)"
     t.index ["project_id"], name: "agent_runs_one_running_per_project", unique: true, where: "(status = 'running'::text)"
     t.index ["task_id"], name: "agent_runs_task_idx", where: "(task_id IS NOT NULL)"
@@ -69,6 +70,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_000003) do
     t.text "error"
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "finished_at"
+    t.bigint "agent_run_id"
+    t.index ["agent_run_id"], name: "chat_messages_agent_run_key", unique: true, where: "(agent_run_id IS NOT NULL)"
     t.index ["chat_id", "id"], name: "chat_messages_chat_idx"
     t.index ["chat_id"], name: "chat_messages_one_pending", unique: true, where: "(status = 'pending'::text)"
     t.check_constraint "role = ANY (ARRAY['user'::text, 'assistant'::text])", name: "chat_messages_role_check"
@@ -253,6 +256,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_000003) do
   add_foreign_key "agent_runs", "projects", name: "agent_runs_project_id_fkey", on_delete: :cascade
   add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify
   add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
+  add_foreign_key "chat_messages", "agent_runs", name: "chat_messages_agent_run_id_fkey", on_delete: :nullify
   add_foreign_key "chat_messages", "chats", name: "chat_messages_chat_id_fkey", on_delete: :cascade
   add_foreign_key "chats", "organizations", name: "chats_organization_id_fkey", on_delete: :cascade
   add_foreign_key "chats", "projects", name: "chats_project_id_fkey", on_delete: :cascade

@@ -95,17 +95,34 @@ class AgentRunner
       .compact.join(" ")
   end
 
-  # The parent run's provider session when this run can continue it: the
-  # instructions and earlier turns are already in that conversation.
+  # What a run started from a chat is told first: the conversation it continues
+  # was read-only.
+  CHAT_NOTE = "The conversation so far was read-only. This is now a run, started by the developer to carry out what was " \
+    "discussed: change the files in the project folder as needed. The latest decisions in the conversation are the ones " \
+    "that count. Files may have changed since you read them, so re-read them before editing."
+
+  # The provider session this run continues: its chat's, or its parent run's.
+  # The instructions and earlier turns are already in that conversation. One
+  # with a private chat in it is only resumed by its user.
   def self.resumable_session(run)
+    return (run.chat.session_id if SESSION_PROVIDERS.include?(run.provider)) if run.chat
+
     parent = run.parent_run
+    return if parent&.private_session && parent.user_id != run.user_id
+
     parent.session_id if parent&.session_id && parent.provider == run.provider &&
       SESSION_PROVIDERS.include?(run.provider)
   end
 
-  # The prompt sent when resuming the parent's conversation. `held` when the
-  # parent's changes were (see #execute).
+  # The prompt sent when resuming the chat's or the parent's conversation.
+  # `held` when the parent's changes were (see #execute).
   def self.resume_prompt(run, held: false)
+    if run.chat
+      # The chat never had the runs' instructions.
+      return [ Pulse.settings.agent_instructions.presence, CHAT_NOTE, (held_note(run.parent_run) if held),
+        databases_note(run), prepared_note(run), "## New instructions\n#{run.prompt}" ].compact.join("\n\n")
+    end
+
     before = if held
       "Follow-up run ##{run.id}. #{held_note(run.parent_run)}"
     else
@@ -129,8 +146,15 @@ class AgentRunner
   VERIFY_HEADER = "--- Pulse check: "
 
   # Prepends the earlier runs of the follow-up chain (prompt and outcome,
-  # oldest first) so the provider can fix or continue that work.
+  # oldest first) so the provider can fix or continue that work. For a run
+  # started from a chat, the chat's messages instead.
   def self.task_prompt(run)
+    if run.chat
+      # Without the message that started the run: it's the prompt.
+      request = run.chat.messages.user.where(id: ...run.chat_message.id).last
+      return [ Chat.history_text(run.chat.history(request)), CHAT_NOTE, "## New instructions\n#{run.prompt}" ].join("\n\n")
+    end
+
     chain = []
     parent = run.parent_run
     while parent && chain.size < MAX_CONTEXT_RUNS
@@ -431,8 +455,8 @@ class AgentRunner
       end
     end
 
-    # Resumes the parent run's conversation when possible, and falls back to
-    # a fresh one with the earlier runs as text when that session is gone.
+    # Resumes the chat's or parent run's conversation when possible, and falls back to
+    # a fresh one with the earlier messages or runs as text when that session is gone.
     def run_agent(token)
       write_images
       if SESSION_PROVIDERS.include?(@run.provider)

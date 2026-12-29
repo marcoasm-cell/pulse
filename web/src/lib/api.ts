@@ -402,6 +402,8 @@ export interface Chat {
   session_id: string | null;
   // Whether the agent is writing a reply.
   replying: boolean;
+  // Whether a run started from it is queued or in progress; it waits for it.
+  running: boolean;
   created_at: string;
   updated_at: string;
   // Only from api.chat and the calls that send a message.
@@ -419,6 +421,9 @@ export interface ChatMessage {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  // The run started from the chat that this message shows; content is its
+  // output once it finishes.
+  run: AgentRun | null;
 }
 
 export interface AuthResponse {
@@ -648,6 +653,10 @@ export const api = {
     request<Chat>("POST", "/chats", c),
   sendChatMessage: (id: number, message: string) =>
     request<Chat>("POST", `/chats/${id}/messages`, { message }),
+  // Queues a run that carries out what was discussed. A general chat needs the
+  // project, and is about it from then on.
+  runChat: (id: number, r: { instructions: string; project_id?: number }) =>
+    request<Chat>("POST", `/chats/${id}/run`, r),
   cancelChat: (id: number) => request<Chat>("POST", `/chats/${id}/cancel`),
   renameChat: (id: number, title: string) =>
     request<Chat>("PATCH", `/chats/${id}`, { title }),

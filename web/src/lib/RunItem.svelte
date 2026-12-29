@@ -6,7 +6,16 @@
 	import RunChanges from './RunChanges.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
-	let { run, onchange }: { run: AgentRun; onchange: () => void } = $props();
+	let {
+		run,
+		onchange,
+		inChat = false
+	}: {
+		run: AgentRun;
+		onchange: () => void;
+		// Shown in the chat it was started from, which is where it's continued.
+		inChat?: boolean;
+	} = $props();
 
 	let open = $state(false);
 	// The inline prompt for a follow-up run that continues this one.
@@ -157,7 +166,7 @@
 					<Icon name="x" size={14} /> Reject
 				</button>
 			{/if}
-			{#if !pending && !isCommand}
+			{#if !pending && !isCommand && !inChat}
 				<button
 					title={run.session_id
 						? 'Send another prompt in the same conversation'

@@ -71,7 +71,7 @@ class Api::AgentRunsController < Api::BaseController
     images = image_params
     run = AgentRun.transaction do
       AgentRun.create!(user_id: current_user_id, project:, parent_run: parent, task:, prompt:, provider:, model:,
-        image_count: images.size).tap do |r|
+        private_session: parent&.private_session && parent.user_id == current_user_id || false, image_count: images.size).tap do |r|
         images.each_with_index { |(content_type, data), position| r.images.create!(position:, content_type:, data:) }
       end
     end
@@ -93,6 +93,11 @@ class Api::AgentRunsController < Api::BaseController
       bad_request!("prompt cannot be empty") if changes[:prompt].blank?
     end
     changes[:model] = string_param(:model).presence if params.key?(:model)
+
+    # It would run with their private chat as context.
+    if changes.any? && current_runs.where(id: params[:id], private_session: true).where.not(user_id: current_user_id).exists?
+      forbidden!("only its user can edit a run started from a chat")
+    end
 
     updated = changes.any? && current_runs.agent.queued.where(id: params[:id]).update_all(changes) == 1
     run = current_runs.find(params[:id])
