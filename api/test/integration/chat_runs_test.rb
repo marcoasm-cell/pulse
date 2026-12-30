@@ -76,6 +76,18 @@ class ChatRunsTest < ActionDispatch::IntegrationTest
     assert_equal "next", ChatResponder.resume_prompt(Chat.find(chat["id"]), message), "told only once"
   end
 
+  test "images go with the run" do
+    chat = start_chat
+    png = "\x89PNG\r\n\x1a\nfake".b
+    chat = call(:post, "chats/#{chat["id"]}/run",
+      { instructions: "look at this", images: [ { content_type: "image/png", data: Base64.strict_encode64(png) } ] })
+    assert_response :created
+    assert_equal 1, chat["messages"].last["run"]["image_count"]
+    run = AgentRun.last
+    assert_equal [ [ "image/png", png ] ], run.images.map { |i| [ i.content_type, i.data.b ] }
+    assert_includes AgentRunner.resume_prompt(run), "image-1.png", "the agent is told where they are"
+  end
+
   test "a failed or cancelled run leaves the conversation where it was" do
     chat = start_chat
     call(:post, "chats/#{chat["id"]}/run", { instructions: "fail" })

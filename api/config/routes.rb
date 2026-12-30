@@ -54,6 +54,8 @@ Rails.application.routes.draw do
 
     resources :chats, only: %i[index show create update destroy] do
       post "messages", on: :member, action: :message
+      get "messages/:message_id/images/:position" => "chats#image", on: :member,
+        constraints: { message_id: /\d+/, position: /\d+/ }
       post "run", on: :member
       post "cancel", on: :member
     end

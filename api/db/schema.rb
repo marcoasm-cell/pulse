@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_30_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -62,6 +62,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
     t.check_constraint "status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'held'::text, 'failed'::text, 'cancelled'::text, 'reviewed'::text, 'rejected'::text])", name: "agent_runs_status_check"
   end
 
+  create_table "chat_message_images", force: :cascade do |t|
+    t.bigint "chat_message_id", null: false
+    t.integer "position", null: false
+    t.text "content_type", null: false
+    t.binary "data", null: false
+    t.timestamptz "created_at", default: -> { "now()" }, null: false
+
+    t.check_constraint "\"position\" >= 0", name: "chat_message_images_position_check"
+    t.check_constraint "content_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])", name: "chat_message_images_content_type_check"
+    t.unique_constraint ["chat_message_id", "position"], name: "chat_message_images_chat_message_id_position_key"
+  end
+
   create_table "chat_messages", force: :cascade do |t|
     t.bigint "chat_id", null: false
     t.text "role", null: false
@@ -71,6 +83,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.timestamptz "finished_at"
     t.bigint "agent_run_id"
+    t.integer "image_count", default: 0, null: false
     t.index ["agent_run_id"], name: "chat_messages_agent_run_key", unique: true, where: "(agent_run_id IS NOT NULL)"
     t.index ["chat_id", "id"], name: "chat_messages_chat_idx"
     t.index ["chat_id"], name: "chat_messages_one_pending", unique: true, where: "(status = 'pending'::text)"
@@ -256,6 +269,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
   add_foreign_key "agent_runs", "projects", name: "agent_runs_project_id_fkey", on_delete: :cascade
   add_foreign_key "agent_runs", "tasks", name: "agent_runs_task_id_fkey", on_delete: :nullify
   add_foreign_key "agent_runs", "users", name: "agent_runs_user_id_fkey", on_delete: :cascade
+  add_foreign_key "chat_message_images", "chat_messages", name: "chat_message_images_chat_message_id_fkey", on_delete: :cascade
   add_foreign_key "chat_messages", "agent_runs", name: "chat_messages_agent_run_id_fkey", on_delete: :nullify
   add_foreign_key "chat_messages", "chats", name: "chat_messages_chat_id_fkey", on_delete: :cascade
   add_foreign_key "chats", "organizations", name: "chats_organization_id_fkey", on_delete: :cascade

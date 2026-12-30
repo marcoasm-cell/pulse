@@ -26,6 +26,14 @@ class ChatResponder
   # Claude Code tools a chat can't use: it only reads the project.
   CLAUDE_READ_ONLY_ARGS = %w[--disallowedTools=Edit,Write,NotebookEdit].freeze
 
+  # Claude Code only prints its reply once it's done, unless asked for its
+  # events as JSON lines (see .reply_text), so the reply can be shown as it's
+  # written. Other CLIs print the text as it comes.
+  CLAUDE_STREAM_ARGS = %w[--output-format stream-json --verbose --include-partial-messages].freeze
+
+  # How often the reply being written is saved, at most (seconds).
+  STREAM_INTERVAL = 1.0
+
   # Not wrapped in the Rails executor: a reply can take long (see AgentRunner.start).
   def self.start(reply)
     responder = new(reply)
@@ -60,12 +68,81 @@ class ChatResponder
     else
       parts << message.content
     end
-    parts.join("\n\n")
+    parts << images_note(chat, message)
+    parts.compact.join("\n\n")
   end
 
   # The message sent when resuming the conversation.
   def self.resume_prompt(chat, message)
-    [ *run_notes(chat, message), message.content ].join("\n\n")
+    [ *run_notes(chat, message), message.content, images_note(chat, message) ].compact.join("\n\n")
+  end
+
+  # Where a message's images are written for the agent (see #write_images): in
+  # the sandbox home of the chat's workspace, which it can write to even though
+  # the project is read-only, and outside the clone.
+  def self.images_dir(chat, message)
+    Sandbox.home_for(chat.workspace).join("attachments", "chat-message-#{message.id}")
+  end
+
+  # The paths the agent reads the message's images at, in order.
+  def self.image_paths(chat, message)
+    return [] if message.image_count.to_i.zero?
+
+    dir = Sandbox.enabled? ? "#{Sandbox::HOME}/attachments/chat-message-#{message.id}" : images_dir(chat, message).to_s
+    message.images.select(:position, :content_type).map { |image| "#{dir}/#{image.filename}" }
+  end
+
+  def self.images_note(chat, message)
+    paths = image_paths(chat, message)
+    return if paths.empty?
+
+    "The developer attached #{paths.size == 1 ? "an image" : "#{paths.size} images"} to this message; " \
+      "look at #{paths.size == 1 ? "it" : "them"} (read the file#{"s" if paths.size > 1}) before answering:\n" +
+      paths.map { |path| "- #{path}" }.join("\n")
+  end
+
+  # The reply in the provider's output so far. With Claude Code's stream-json
+  # (see CLAUDE_STREAM_ARGS): the final answer once it's there, otherwise the
+  # text of its messages, the one being written included. Any other output
+  # (another CLI, or its config asking for text) is the reply as it is.
+  def self.reply_text(output)
+    return output unless output.include?('{"type"')
+
+    texts = []
+    writing = +""
+    result = nil
+    events = 0
+    output.each_line do |line|
+      event = begin
+        JSON.parse(line)
+      rescue JSON::ParserError
+        next # The last line, still being written.
+      end
+      next unless event.is_a?(Hash)
+
+      events += 1
+      case event["type"]
+      when "stream_event"
+        stream = event["event"].is_a?(Hash) ? event["event"] : {}
+        delta = stream["delta"].is_a?(Hash) ? stream["delta"] : {}
+        if stream["type"] == "message_start"
+          writing = +""
+        elsif stream["type"] == "content_block_delta" && delta["type"] == "text_delta"
+          writing << delta["text"].to_s
+        end
+      when "assistant"
+        content = event["message"]["content"] if event["message"].is_a?(Hash)
+        text = (content.is_a?(Array) ? content : []).filter_map { |c| c["text"] if c.is_a?(Hash) && c["type"] == "text" }.join
+        texts << text if text.present?
+        writing = +""
+      when "result"
+        result = event["result"].to_s if event.key?("result")
+      end
+    end
+    return output if events.zero?
+    return result if result
+
+    [ *texts, writing.presence ].compact.join("\n\n")
   end
 
   # What the agent has to know about the runs started from the chat since its
@@ -108,6 +185,7 @@ class ChatResponder
       raise AgentRunner::Failure, "project is #{@chat.project.status}; its repository isn't cloned"
     end
 
+    write_images(message)
     output = reply_to(message)
     @reply.finish!("completed", content: output.strip)
   rescue AgentRunner::Cancelled => e
@@ -116,10 +194,51 @@ class ChatResponder
     Rails.logger.warn("chat reply failed: chat_id=#{@chat.id} message_id=#{@reply.id} error=#{e.message}")
     @reply.finish!("failed", content: e.try(:output).to_s.strip, error: e.message)
   ensure
+    remove_images(message) if message
     Pulse.running.delete(self.class.running_key(@reply))
   end
 
   private
+    # Writes the message's images where the agent reads them (see .image_paths).
+    def write_images(message)
+      return if message.image_count.zero?
+
+      dir = self.class.images_dir(@chat, message)
+      FileUtils.mkdir_p(dir, mode: 0o700)
+      message.images.each { |image| File.binwrite(dir.join(image.filename), image.data) }
+    rescue SystemCallError => e
+      raise AgentRunner::Failure, "write the attached images: #{e.message}"
+    end
+
+    def remove_images(message)
+      FileUtils.rm_rf(self.class.images_dir(@chat, message)) if message.image_count.positive?
+    rescue SystemCallError => e
+      Rails.logger.warn("could not remove chat images: message_id=#{message.id} error=#{e.message}")
+    end
+
+    # Saves the reply written so far, for the chat to show it while it's
+    # written; not more often than STREAM_INTERVAL, nor once it's finished.
+    def stream(output)
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return if @streamed_at && now - @streamed_at < STREAM_INTERVAL
+
+      text = reply_in(output.dup.force_encoding(Encoding::UTF_8).scrub("").delete("\u0000")).strip
+      return if text.empty? || text == @streamed
+
+      @streamed_at = now
+      @streamed = text
+      ChatMessage.pending.where(id: @reply.id).update_all(content: AgentRunner.tail(text))
+    rescue StandardError => e
+      # Only a preview: never a reason to stop the reply.
+      Rails.logger.warn("could not save the reply so far: message_id=#{@reply.id} error=#{e.message}")
+    end
+
+    # The reply in the provider's output: read from the events when they were
+    # asked for (see CLAUDE_STREAM_ARGS), otherwise the output as it is.
+    def reply_in(output)
+      @stream_json ? self.class.reply_text(output) : output
+    end
+
     def reply_to(message)
       claude = AgentRunner::SESSION_PROVIDERS.include?(@chat.provider)
 
@@ -147,7 +266,12 @@ class ChatResponder
     def run_provider(prompt, session: nil, resume: nil)
       provider = Pulse.settings.providers.fetch(@chat.provider) { raise AgentRunner::Failure, "unknown provider" }
       argv = [ provider.command, *provider.args ]
-      argv += CLAUDE_READ_ONLY_ARGS if @chat.provider == "claude_code"
+      if @chat.provider == "claude_code"
+        argv += CLAUDE_READ_ONLY_ARGS
+        # Not when the config's args already pick an output format.
+        @stream_json = provider.args.none? { |a| a == "--output-format" || a.start_with?("--output-format=") }
+        argv += CLAUDE_STREAM_ARGS if @stream_json
+      end
       argv += [ "--model", @chat.model ] if @chat.model
       argv += [ "--resume", resume, "--fork-session" ] if resume
       argv += [ "--session-id", session ] if session
@@ -158,7 +282,8 @@ class ChatResponder
     end
 
     # Runs `argv` in the chat's sandbox (see Chat#workspace), read-only, and
-    # returns its output; raises AgentRunner::Failure (Cancelled) when it
+    # returns the reply in its output (see .reply_text), saving it as it's
+    # written (see #stream); raises AgentRunner::Failure (Cancelled) when it
     # fails, times out or is cancelled.
     def run_process(argv, name:, env:)
       out_r, out_w = IO.pipe
@@ -173,10 +298,20 @@ class ChatResponder
         err_w.close
       end
 
-      stdout = Thread.new { out_r.read }
+      # Read as it comes, so the reply can be saved while it's written.
+      received = String.new(encoding: Encoding::BINARY)
+      lock = Mutex.new
+      stdout = Thread.new do
+        loop do
+          chunk = out_r.readpartial(64 * 1024)
+          lock.synchronize { received << chunk }
+        end
+      rescue EOFError, IOError
+        lock.synchronize { received.dup }
+      end
       stderr = Thread.new { err_r.read }
       waiter = Process.detach(pid)
-      ending = wait(waiter)
+      ending = wait(waiter) { stream(lock.synchronize { received.dup }) }
       unless ending == :exited
         begin
           Process.kill(:KILL, -pid)
@@ -184,7 +319,8 @@ class ChatResponder
         end
         waiter.join
       end
-      output = AgentRunner.tail(stdout.value)
+      raw = stdout.value.force_encoding(Encoding::UTF_8).scrub
+      output = AgentRunner.tail(reply_in(raw))
       errors = AgentRunner.tail(stderr.value).strip
       out_r.close
       err_r.close
@@ -198,16 +334,19 @@ class ChatResponder
       return output if status.success?
 
       exit = status.exitstatus ? "exit status: #{status.exitstatus}" : "signal: #{status.termsig}"
-      errors = output.strip.lines.last(5).join.strip.last(500) if errors.blank?
+      errors = (output.presence || raw).strip.lines.last(5).join.strip.last(500) if errors.blank?
       raise AgentRunner::Failure.new("#{name} exited with #{exit}#{": #{errors}" if errors.present?}", output:)
     end
 
+    # Waits for the process, calling the block in between.
     def wait(waiter)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + Pulse.settings.run_timeout_minutes * 60
       loop do
         return :exited if waiter.join(0.5)
         return :cancelled if @cancel.set?
         return :timed_out if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+        yield if block_given?
       end
     end
 end

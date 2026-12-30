@@ -20,11 +20,13 @@ class Api::ChatsController < Api::BaseController
     render json: chat_json(current_chats.find(params[:id]))
   end
 
-  # POST {project_id?, message, provider?, model?}: starts a chat with its first
-  # message; the reply is written in the background (pending until then).
-  # Without a project_id, a general chat, about no project.
+  # POST {project_id?, message, provider?, model?, images?}: starts a chat with
+  # its first message; the reply is written in the background (pending until
+  # then). Without a project_id, a general chat, about no project. The images
+  # ([{content_type, data}], as for runs) are given to the agent as files.
   def create
     text = message_param
+    images = image_params
     if params[:project_id].present?
       project = current_projects.find_by(id: params[:project_id]) or bad_request!("project not found")
       conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
@@ -38,8 +40,15 @@ class Api::ChatsController < Api::BaseController
     model = string_param(:model).presence || (settings.model if provider == settings.provider)
 
     chat = Chat.create!(organization: current_organization, user_id: current_user_id, project:, title: Chat.title_for(text), provider:, model:)
-    chat.ask!(text)
+    chat.ask!(text, images:)
     render json: chat_json(chat.reload), status: :created
+  end
+
+  # GET: an image attached to one of its messages, by position (from 0).
+  def image
+    message = current_chats.find(params[:id]).messages.find(params[:message_id])
+    image = message.images.find_by(position: params[:position].to_i) or not_found!("image not found")
+    send_data image.data, type: image.content_type, filename: image.filename, disposition: "inline"
   end
 
   # PATCH {title}
@@ -51,9 +60,10 @@ class Api::ChatsController < Api::BaseController
     render json: chat
   end
 
-  # POST {message}: the next message; 409 while the agent is still replying.
+  # POST {message, images?}: the next message; 409 while the agent is still replying.
   def message
     text = message_param
+    images = image_params
     chat = current_chats.find(params[:id])
     not_busy!(chat)
     if chat.project && !chat.project.ready?
@@ -61,19 +71,21 @@ class Api::ChatsController < Api::BaseController
     end
 
     begin
-      chat.ask!(text)
+      chat.ask!(text, images:)
     rescue Chat::Busy
       conflict!("the agent is still working; wait or stop it first")
     end
     render json: chat_json(chat.reload), status: :created
   end
 
-  # POST {instructions?, project_id?}: queues a run that carries out what was
-  # discussed, continuing the conversation (see Chat#run!). A general chat needs
-  # the project_id, and is about that project from then on.
+  # POST {instructions?, project_id?, images?}: queues a run that carries out
+  # what was discussed, continuing the conversation (see Chat#run!), with the
+  # images attached to it. A general chat needs the project_id, and is about
+  # that project from then on.
   def run
     chat = current_chats.find(params[:id])
     not_busy!(chat)
+    images = image_params
     instructions = string_param(:instructions).to_s.strip
     bad_request!("instructions can be at most #{MAX_MESSAGE_LENGTH} characters") if instructions.length > MAX_MESSAGE_LENGTH
     project = chat.project
@@ -85,7 +97,7 @@ class Api::ChatsController < Api::BaseController
     conflict!("project is #{project.status}; its repository isn't cloned") unless project.ready?
 
     begin
-      chat.run!(instructions, project:)
+      chat.run!(instructions, project:, images:)
     rescue Chat::Busy
       conflict!("the agent is still working; wait or stop it first")
     end

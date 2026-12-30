@@ -151,33 +151,4 @@ class Api::AgentRunsController < Api::BaseController
 
     conflict!("run is in progress; cancel it first")
   end
-
-  private
-    # The `images` param as [content_type, bytes] pairs.
-    def image_params
-      images = params[:images]
-      return [] if images.blank?
-
-      bad_request!("images must be a list") unless images.is_a?(Array)
-      bad_request!("at most #{AgentRunImage::MAX_COUNT} images") if images.size > AgentRunImage::MAX_COUNT
-      images.map do |image|
-        bad_request!("each image needs content_type and data") unless image.is_a?(ActionController::Parameters)
-        data = image[:data].to_s
-        content_type = image[:content_type].to_s.presence
-        # A data: URL carries its own content type.
-        if (url = data.match(/\Adata:([^;,]+);base64,/))
-          content_type ||= url[1]
-          data = url.post_match
-        end
-        bad_request!("images must be one of: #{AgentRunImage::TYPES.keys.join(", ")}") unless AgentRunImage::TYPES.key?(content_type)
-        bytes = begin
-          Base64.strict_decode64(data.delete("\r\n"))
-        rescue ArgumentError
-          bad_request!("image data must be base64")
-        end
-        bad_request!("image is empty") if bytes.empty?
-        bad_request!("images can be at most #{AgentRunImage::MAX_BYTES / 1024 / 1024} MB") if bytes.bytesize > AgentRunImage::MAX_BYTES
-        [ content_type, bytes ]
-      end
-    end
 end

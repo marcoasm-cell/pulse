@@ -3,6 +3,8 @@
 	import { page } from '$app/state';
 	import { api, type Chat, type Project } from '#lib/api.ts';
 	import ChatComposer from '#lib/ChatComposer.svelte';
+	import type { PromptImage } from '#lib/PromptInput.svelte';
+	import { saveDraft } from '#lib/drafts.ts';
 	import { message, timeAgo } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 
@@ -16,6 +18,7 @@
 		project_id: Number(page.url.searchParams.get('project')) || null,
 		message: ''
 	});
+	let images = $state<PromptImage[]>([]);
 	let busy = $state(false);
 	let filter = $state('');
 
@@ -55,7 +58,9 @@
 		busy = true;
 		error = '';
 		try {
-			const chat = await api.createChat(form);
+			const chat = await api.createChat({ ...form, images });
+			form.message = '';
+			saveDraft('new-chat', '');
 			goto(`/chats/${chat.id}`);
 		} catch (err) {
 			error = message(err);
@@ -78,8 +83,10 @@
 
 	<ChatComposer
 		bind:value={form.message}
+		bind:images
 		placeholder={form.project_id === null ? 'Ask anything…' : `Ask about ${projectName(form.project_id)}…`}
 		{busy}
+		draftKey="new-chat"
 		autofocus
 		onsubmit={start}
 	>
