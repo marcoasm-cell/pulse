@@ -247,23 +247,4 @@
 		border: none;
 		border-top: 1px solid var(--border);
 	}
-
-	/* Phones: the sidebar is a top bar, so show just the avatar and open downwards. */
-	@media (max-width: 760px) {
-		.trigger {
-			padding: 0.2rem;
-		}
-		.who,
-		.chevron {
-			display: none;
-		}
-		.menu {
-			left: auto;
-			right: 0;
-			bottom: auto;
-			top: calc(100% + 0.4rem);
-			width: 15rem;
-			transform-origin: top;
-		}
-	}
 </style>
