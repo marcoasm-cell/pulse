@@ -37,6 +37,9 @@ jobs:
       - run: make package
       - uses: softprops/action-gh-release@v2
         with:
+          # "Latest" is reserved for desktop releases: the desktop app looks for
+          # updates in releases/latest (see desktop.yml).
+          make_latest: false
           files: |
             dist/*.deb
             dist/*.rpm

@@ -9,6 +9,7 @@
 	import Logo from '#lib/Logo.svelte';
 	import { isApp, openExternal } from '#lib/backend.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import UpdateNotice from '#lib/UpdateNotice.svelte';
 	import UserMenu from '#lib/UserMenu.svelte';
 	import type { LayoutProps } from './$types';
 
@@ -107,6 +108,8 @@
 {:else}
 	<main>{@render children()}</main>
 {/if}
+
+<UpdateNotice />
 
 <style>
 	.shell {
