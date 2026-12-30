@@ -301,6 +301,28 @@ npm run build   # installers in src-tauri/target/release/bundle (NSIS .exe and .
 
 Windows installers are built on Windows (or a `windows-latest` CI runner), not from WSL.
 
+### Releases and automatic updates
+
+The app checks the latest GitHub release when it starts and every 6 hours; when there is a
+newer version it offers to install it and restart. Changes to `web/` only reach installed
+apps through a new desktop release:
+
+```sh
+cd desktop && npm version 0.3.0      # updates package.json and package-lock.json
+git commit -am "Desktop 0.3.0" && git tag desktop-v0.3.0 && git push origin HEAD desktop-v0.3.0
+```
+
+The tag runs `.github/workflows/desktop.yml`, which builds the Windows, macOS and Linux
+installers into a draft release and publishes it once all of them succeed.
+
+- Updates are signed. The repository secret `TAURI_SIGNING_PRIVATE_KEY` holds the private key
+  (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` its password, if it has one); the public key is in
+  `tauri.conf.json`. Keep a backup: if the private key is lost, installed apps can't be updated.
+- Releases must be downloadable without signing in, so the repository has to be public. With a
+  private one, publish the releases somewhere public and change `endpoints` in `tauri.conf.json`.
+- The apps aren't signed with an Apple or Windows certificate, so the system warns on the first
+  install.
+
 ## Build the installer
 
 Needs [ruby-build](https://github.com/rbenv/ruby-build) on the PATH, `gem install fpm`,

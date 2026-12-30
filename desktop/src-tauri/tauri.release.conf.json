@@ -1,0 +1,9 @@
+{
+	"bundle": {
+		"targets": ["nsis", "app", "dmg", "appimage", "deb"],
+		"createUpdaterArtifacts": true,
+		"macOS": {
+			"signingIdentity": "-"
+		}
+	}
+}

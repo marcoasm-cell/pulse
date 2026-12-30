@@ -130,3 +130,16 @@ export function openExternal(url: string): boolean {
 	native.__TAURI_INTERNALS__!.invoke('plugin:opener|open_url', { url }).catch(() => {});
 	return true;
 }
+
+// The version of a newer desktop app, or null if this one is up to date (always
+// null outside the desktop app and in its development builds).
+export async function checkForUpdate(): Promise<string | null> {
+	if (!isTauri) return null;
+	return (await native.__TAURI_INTERNALS__!.invoke('check_update')) as string | null;
+}
+
+// Downloads and installs the newer version, then restarts the app. Only returns
+// (by throwing) if that failed.
+export async function installUpdate(): Promise<void> {
+	await native.__TAURI_INTERNALS__!.invoke('install_update');
+}
