@@ -3,11 +3,14 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { api, type Chat, type Project } from '#lib/api.ts';
-	import ChatComposer from '#lib/ChatComposer.svelte';
+	import ChatComposer, { type ComposerMode } from '#lib/ChatComposer.svelte';
 	import { duration, message, timeAgo } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 	import { markdown } from '#lib/markdown.ts';
+	import MessageImages from '#lib/MessageImages.svelte';
+	import type { PromptImage } from '#lib/PromptInput.svelte';
 	import RunItem from '#lib/RunItem.svelte';
+	import { runNote } from '#lib/runs.ts';
 
 	const id = $derived(Number(page.params.id));
 
@@ -15,6 +18,7 @@
 	let project = $state<Project | null>(null);
 	let error = $state('');
 	let draft = $state('');
+	let images = $state<PromptImage[]>([]);
 	let sending = $state(false);
 	let renaming = $state(false);
 	let title = $state('');
@@ -22,16 +26,34 @@
 	let now = $state(Date.now());
 	let atBottom = $state(true);
 	let copied = $state<number | null>(null);
-	// The panel that starts a run from the conversation.
-	let runOpen = $state(false);
-	let instructions = $state('');
+	// Chat, or Run: the same box starts a run from the conversation.
+	let mode = $state<ComposerMode>('chat');
 	// For a general chat: the project the run works on.
 	let projects = $state<Project[]>([]);
 	let runProject = $state<number | null>(null);
 
 	const messages = $derived(chat?.messages ?? []);
 	const agent = $derived(chat?.provider === 'gemini' ? 'Gemini' : 'Claude Code');
-	const blocked = $derived(chat !== null && chat.project_id !== null && project?.status !== 'ready');
+	const general = $derived(chat?.project_id === null);
+	// The project a run would work on.
+	const target = $derived(general ? projects.find((p) => p.id === runProject) : project);
+
+	// Why the message (or the run) can't be sent; empty when it can. While the
+	// agent replies, the button stops it instead.
+	const disabledReason = $derived.by(() => {
+		if (!chat) return '';
+		if (project && project.status === 'cloning') return 'The project is still cloning: you can go on once it is ready.';
+		if (project && project.status === 'failed') return "The project's clone failed: re-clone it from its page to go on.";
+		if (chat.running) return 'A run started from this chat is in progress: the conversation goes on once it is over.';
+		if (mode === 'run' && general && runProject === null)
+			return projects.length ? 'Pick the project to run on.' : 'No project is ready to run on.';
+		return '';
+	});
+	const runInfo = $derived(
+		`${runNote(target, agent)} Everyone in the project sees these instructions and the run's output, not the chat.${
+			general ? ' The chat is about that project from then on.' : ''
+		}`
+	);
 
 	async function load() {
 		try {
@@ -42,19 +64,35 @@
 		}
 	}
 
-	// The reply is written in the background: poll until it's done.
+	// The reply is written in the background: poll until it's done. And the
+	// project, while it's cloning, so the chat unblocks without a reload.
 	$effect(() => {
 		load();
 		const timer = setInterval(async () => {
-			if (!chat?.replying && !chat?.running) return;
 			try {
-				chat = await api.chat(id);
+				if (chat?.replying || chat?.running) chat = await api.chat(id);
+				if (project?.status === 'cloning') project = await api.project(project.id);
 			} catch (err) {
 				error = message(err);
 			}
 		}, 2000);
 		return () => clearInterval(timer);
 	});
+
+	// A general chat's run needs a project: the ready ones, once Run is picked.
+	$effect(() => {
+		if (mode !== 'run' || !general) return;
+		untrack(loadProjects);
+	});
+
+	async function loadProjects() {
+		try {
+			projects = (await api.projects()).filter((p) => p.status === 'ready');
+			if (!projects.some((p) => p.id === runProject)) runProject = projects[0]?.id ?? null;
+		} catch (err) {
+			error = message(err);
+		}
+	}
 
 	// Tick the "Thinking… 12s" timer while the agent replies.
 	$effect(() => {
@@ -66,7 +104,7 @@
 	// Keep the latest message in view when one is added or a reply arrives, unless
 	// the user scrolled up to read.
 	const last = $derived(messages.at(-1));
-	const lastKey = $derived(`${messages.length}:${last?.status}:${last?.run?.status}`);
+	const lastKey = $derived(`${messages.length}:${last?.status}:${last?.run?.status}:${last?.content.length}`);
 	let first = true;
 	$effect(() => {
 		void lastKey;
@@ -79,55 +117,48 @@
 		atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
 	}
 
+	function submit() {
+		if (mode === 'run') startRun();
+		else send();
+	}
+
 	async function send() {
 		if (!chat || !draft.trim()) return;
 		sending = true;
 		error = '';
 		const text = draft;
+		const attached = images;
 		draft = '';
+		images = [];
 		atBottom = true;
 		try {
-			chat = await api.sendChatMessage(chat.id, text);
+			chat = await api.sendChatMessage(chat.id, text, attached);
 		} catch (err) {
 			draft = text;
+			images = attached;
 			error = message(err);
 		} finally {
 			sending = false;
 		}
 	}
 
-	async function openRun() {
-		if (runOpen) {
-			runOpen = false;
-			return;
-		}
-		// What's written so far becomes the run's instructions.
-		instructions = draft;
-		runOpen = true;
-		if (chat?.project_id !== null) return;
-		try {
-			projects = (await api.projects()).filter((p) => p.status === 'ready');
-			runProject ??= projects[0]?.id ?? null;
-		} catch (err) {
-			error = message(err);
-		}
-	}
-
-	async function startRun(e: SubmitEvent) {
-		e.preventDefault();
+	// What's written becomes the run's instructions (optional).
+	async function startRun() {
 		if (!chat) return;
 		sending = true;
 		error = '';
 		atBottom = true;
 		try {
-			const general = chat.project_id === null;
+			const wasGeneral = chat.project_id === null;
 			chat = await api.runChat(chat.id, {
-				instructions,
-				project_id: general ? (runProject ?? undefined) : undefined
+				instructions: draft,
+				project_id: wasGeneral ? (runProject ?? undefined) : undefined,
+				images
 			});
-			runOpen = false;
 			draft = '';
-			if (general) await load();
+			images = [];
+			mode = 'chat';
+			if (wasGeneral) await load();
 		} catch (err) {
 			error = message(err);
 		} finally {
@@ -237,7 +268,8 @@
 		{/if}
 	</header>
 
-	{#if error}<p class="error banner">{error}</p>{/if}
+	<!-- Once the chat is shown, errors are shown under its input box. -->
+	{#if error && !chat}<p class="error banner">{error}</p>{/if}
 
 	{#if chat}
 		<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
@@ -245,7 +277,10 @@
 			{#each messages as m (m.id)}
 				<li class="msg {m.role} fade-up">
 					{#if m.role === 'user'}
-						<div class="user-box text">{m.content}</div>
+						<div class="user-box">
+							<div class="text">{m.content}</div>
+							{#if m.image_count}<MessageImages chatId={m.chat_id} messageId={m.id} count={m.image_count} />{/if}
+						</div>
 					{:else if m.run}
 						<ul class="run-card">
 							<RunItem run={m.run} onchange={load} inChat />
@@ -255,11 +290,15 @@
 							<p class="notice error">{m.run.error}</p>
 						{/if}
 					{:else if m.status === 'pending'}
+						<!-- The reply so far, as the agent writes it. -->
 						<div class="assistant-row">
 							<span class="dot thinking"></span>
-							<div class="thinking-text">
-								<span class="shimmer">Thinking…</span>
-								<span class="muted">{duration(m.created_at, null, now)}</span>
+							<div class="body">
+								{#if m.content}<div class="md">{@html markdown(m.content)}</div>{/if}
+								<div class="thinking-text" class:writing={!!m.content}>
+									<span class="shimmer">{m.content ? 'Writing…' : 'Thinking…'}</span>
+									<span class="muted">{duration(m.created_at, null, now)}</span>
+								</div>
 							</div>
 						</div>
 					{:else}
@@ -299,81 +338,45 @@
 					<Icon name="down" size={16} />
 				</button>
 			{/if}
-			{#if project && project.status !== 'ready'}
-				<p class="muted small">The project is {project.status}: wait for it to be ready to chat.</p>
-			{/if}
-			{#if runOpen && !chat.running}
-				<form class="run-panel fade-up" onsubmit={startRun}>
-					<strong>Run what you discussed</strong>
-					<p class="muted small">
-						{agent} continues this conversation, now changing the code. The changes are checked and pushed to
-						dev. Everyone in the project sees these instructions and the run's output, not the chat.
-					</p>
-					{#if chat.project_id === null}
-						<label>
-							Project
-							<select bind:value={runProject} required>
-								{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-							</select>
-						</label>
-						<p class="muted small">The chat will be about this project from now on.</p>
-					{/if}
-					<!-- svelte-ignore a11y_autofocus -->
-					<textarea
-						bind:value={instructions}
-						rows="3"
-						autofocus
-						aria-label="Instructions"
-						placeholder="Implement what we discussed (optional; the first line is the commit message)"
-						onkeydown={(e) => e.key === 'Escape' && (runOpen = false)}
-					></textarea>
-					<div class="buttons">
-						<button type="button" onclick={() => (runOpen = false)}>Cancel</button>
-						<button
-							class="primary"
-							disabled={sending || blocked || chat.replying || (chat.project_id === null && runProject === null)}
-						>
-							<Icon name="runs" size={14} /> Run
-						</button>
-					</div>
-				</form>
-			{/if}
 			<ChatComposer
 				bind:value={draft}
+				bind:images
+				bind:mode
+				modes
+				draftKey="chat-{chat.id}"
 				placeholder={chat.replying
 					? `${agent} is replying…`
 					: chat.running
 						? 'You can go on once the run finishes…'
-						: `Reply to ${agent}…`}
-				disabled={blocked || chat.running}
+						: mode === 'run'
+							? 'What to implement (optional: what you discussed; the first line is the commit message)'
+							: `Reply to ${agent}…`}
+				{disabledReason}
 				busy={sending}
 				replying={chat.replying}
 				autofocus
-				onsubmit={send}
+				{error}
+				note={mode === 'run' ? runInfo : ''}
+				onsubmit={submit}
 				onstop={stop}
 			>
 				{#snippet context()}
-					{#if project}
+					{#if mode === 'run' && general}
+						<label class="chip picker" title="The project the run works on">
+							<Icon name="projects" size={13} />
+							<select bind:value={runProject} aria-label="Project to run on">
+								{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+							</select>
+						</label>
+					{:else if project}
 						<a class="chip" href="/projects/{project.id}" title="This chat reads this project's code">
 							<Icon name="projects" size={13} />
 							{project.name}
 						</a>
-					{:else if chat?.project_id === null}
+					{:else if general}
 						<span class="chip"><Icon name="chat" size={13} /> General</span>
 					{/if}
 					<span class="chip muted">{agent}</span>
-				{/snippet}
-				{#snippet actions()}
-					<button
-						type="button"
-						class="run"
-						onclick={openRun}
-						aria-expanded={runOpen}
-						disabled={blocked || chat?.replying || chat?.running}
-						title="Have the agent carry out what you discussed"
-					>
-						<Icon name="runs" size={14} /> Run
-					</button>
 				{/snippet}
 			</ChatComposer>
 		</div>
@@ -532,6 +535,10 @@
 		display: flex;
 		gap: 0.6rem;
 		align-items: baseline;
+	}
+	.thinking-text.writing {
+		margin-top: 0.5rem;
+		font-size: 0.85rem;
 	}
 	.shimmer {
 		font-weight: 500;
@@ -700,10 +707,6 @@
 		padding: 0.5rem 0 1rem;
 		background: linear-gradient(transparent, var(--bg) 1.25rem);
 	}
-	.small {
-		margin: 0 0 0.4rem;
-		font-size: 0.8rem;
-	}
 	.jump {
 		position: absolute;
 		top: -2.4rem;
@@ -738,26 +741,18 @@
 	a.chip:hover {
 		color: var(--accent);
 	}
-	.run {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		padding: 0.3rem 0.55rem;
-		border-radius: 6px;
-		font-size: 0.8rem;
-		color: var(--muted);
-		text-decoration: none;
-		white-space: nowrap;
-	}
-	.run:hover {
-		background: var(--muted-bg);
-		color: var(--text);
-	}
-	/* A run started from the chat, and the panel that starts one. */
-	button.run {
-		border-color: transparent;
+	.picker select {
+		width: auto;
+		min-width: 0;
+		padding: 0;
+		border: none;
 		background: transparent;
+		font-size: inherit;
 	}
+	.picker select:focus {
+		box-shadow: none;
+	}
+	/* A run started from the chat. */
 	.run-card {
 		margin: 0 0 0.5rem;
 		padding: 0;
@@ -765,29 +760,5 @@
 		border-radius: 10px;
 		overflow: hidden;
 		background: var(--surface);
-	}
-	.run-panel {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		margin-bottom: 0.5rem;
-		padding: 0.8rem 0.9rem;
-		border: 1px solid var(--border);
-		border-radius: 12px;
-		background: var(--surface);
-		box-shadow: 0 4px 16px rgb(0 0 0 / 0.06);
-	}
-	.run-panel .small {
-		margin: 0;
-	}
-	.run-panel .buttons {
-		display: flex;
-		justify-content: flex-end;
-		gap: 0.4rem;
-	}
-	.run-panel .primary {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
 	}
 </style>

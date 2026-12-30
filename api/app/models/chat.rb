@@ -97,8 +97,9 @@ class Chat < ApplicationRecord
 
   # Queues a run that carries out what was discussed, with `instructions` (if
   # any) as its prompt: it resumes this conversation, which waits for it and
-  # goes on from there. A general chat becomes one about `project`. Raises Busy.
-  def run!(instructions, project: self.project)
+  # goes on from there. A general chat becomes one about `project`. `images`
+  # ([content_type, bytes] pairs) are attached to the run. Raises Busy.
+  def run!(instructions, project: self.project, images: [])
     with_lock do
       raise Busy if pending_reply || active_run
 
@@ -106,7 +107,9 @@ class Chat < ApplicationRecord
       update!(project:, session_id: nil) if general?
       prompt = instructions.presence || DEFAULT_RUN_PROMPT
       # Its parent's changes are restored if they're still held.
-      run = AgentRun.create!(user_id:, project:, parent_run: last_run, prompt:, provider:, model:, private_session: true)
+      run = AgentRun.create!(user_id:, project:, parent_run: last_run, prompt:, provider:, model:, private_session: true,
+        image_count: images.size)
+      images.each_with_index { |(content_type, data), position| run.images.create!(position:, content_type:, data:) }
       messages.create!(role: "user", content: prompt)
       messages.create!(role: "assistant", agent_run: run)
       touch
@@ -114,12 +117,14 @@ class Chat < ApplicationRecord
     end
   end
 
-  # Adds the user's message and a pending reply, and starts writing it. Raises Busy.
-  def ask!(text)
+  # Adds the user's message, with `images` ([content_type, bytes] pairs), and a
+  # pending reply, and starts writing it. Raises Busy.
+  def ask!(text, images: [])
     reply = with_lock do
       raise Busy if pending_reply || active_run
 
-      messages.create!(role: "user", content: text)
+      message = messages.create!(role: "user", content: text, image_count: images.size)
+      images.each_with_index { |(content_type, data), position| message.images.create!(position:, content_type:, data:) }
       touch
       messages.create!(role: "assistant", status: "pending")
     end

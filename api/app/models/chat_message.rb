@@ -8,6 +8,8 @@ class ChatMessage < ApplicationRecord
 
   belongs_to :chat
   belongs_to :agent_run, optional: true
+  # Attached to a user's message (see ChatMessageImage).
+  has_many :images, -> { order(:position) }, class_name: "ChatMessageImage"
 
   scope :of_active_runs, -> { where(agent_run_id: AgentRun.where(status: %w[queued running]).select(:id)) }
 
@@ -18,6 +20,9 @@ class ChatMessage < ApplicationRecord
   end
 
   def finish!(status, content: "", error: nil)
+    # Written even when it's the same as this copy's: the reply so far was
+    # saved in the meantime (see ChatResponder#stream).
+    content_will_change!
     update!(status:, content:, error:, finished_at: Time.current)
   end
 
@@ -33,6 +38,6 @@ class ChatMessage < ApplicationRecord
   end
 
   def as_json(*)
-    { id:, chat_id:, role:, content:, status:, error:, created_at:, finished_at:, run: agent_run&.as_json }
+    { id:, chat_id:, role:, content:, status:, error:, image_count:, created_at:, finished_at:, run: agent_run&.as_json }
   end
 end

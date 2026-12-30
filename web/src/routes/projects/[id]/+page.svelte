@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, type Project, type ProjectMember, type AgentRun, type PulseTask, type User } from '#lib/api.ts';
+	import { api, type Provider, type Project, type ProjectMember, type AgentRun, type PulseTask, type User } from '#lib/api.ts';
 	import { initials, message } from '#lib/format.ts';
 	import Icon from '#lib/Icon.svelte';
 	import LiveAppCard from '#lib/LiveAppCard.svelte';
@@ -10,6 +10,8 @@
 	import NewTask from '#lib/NewTask.svelte';
 	import RunItem from '#lib/RunItem.svelte';
 	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
+	import AgentPicker from '#lib/AgentPicker.svelte';
+	import { runBlocked, runNote } from '#lib/runs.ts';
 	import { trackerName } from '#lib/trackers.ts';
 
 	const id = $derived(Number(page.params.id));
@@ -22,6 +24,8 @@
 	const doneCount = $derived(tasks.length - openTasks.length);
 	let prompt = $state('');
 	let images = $state<PromptImage[]>([]);
+	let provider = $state<Provider | ''>('');
+	let model = $state('');
 	let queueing = $state(false);
 	let error = $state('');
 
@@ -121,11 +125,17 @@
 		}
 	}
 
-	async function submit(e: SubmitEvent) {
-		e.preventDefault();
+	async function submit() {
 		queueing = true;
+		error = '';
 		try {
-			await api.createRun({ project_id: id, prompt, images });
+			await api.createRun({
+				project_id: id,
+				prompt,
+				images,
+				provider: provider || undefined,
+				model: model.trim() || undefined
+			});
 			prompt = '';
 			images = [];
 			await load();
@@ -177,10 +187,20 @@
 {#if project?.error}<pre class="error">{project.error}</pre>{/if}
 {#if error}<p class="error">{error}</p>{/if}
 
-<form class="card" onsubmit={submit}>
-	<PromptInput rows={4} bind:value={prompt} bind:images required />
-	<button class="primary" disabled={queueing || project?.status !== 'ready'}>Queue run</button>
-</form>
+<div class="new-run">
+	<PromptInput
+		rows={3}
+		bind:value={prompt}
+		bind:images
+		draftKey="project-{id}"
+		busy={queueing}
+		disabledReason={project ? runBlocked(project) : ''}
+		note={runNote(project)}
+		onsubmit={submit}
+	>
+		{#snippet controls()}<AgentPicker bind:provider bind:model />{/snippet}
+	</PromptInput>
+</div>
 
 {#if project?.commands.length}
 	<div class="commands" aria-label="Commands">
@@ -311,6 +331,9 @@
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
+	}
+	.new-run {
+		margin-bottom: 0.5rem;
 	}
 	form {
 		display: flex;

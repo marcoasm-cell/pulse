@@ -120,7 +120,7 @@ class AgentRunner
     if run.chat
       # The chat never had the runs' instructions.
       return [ Pulse.settings.agent_instructions.presence, CHAT_NOTE, (held_note(run.parent_run) if held),
-        databases_note(run), prepared_note(run), "## New instructions\n#{run.prompt}" ].compact.join("\n\n")
+        databases_note(run), prepared_note(run), "## New instructions\n#{run.prompt}", images_note(run) ].compact.join("\n\n")
     end
 
     before = if held

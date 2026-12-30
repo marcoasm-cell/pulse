@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, type Project, type AgentRun } from '#lib/api.ts';
+	import { api, type Project, type AgentRun, type Provider } from '#lib/api.ts';
+	import AgentPicker from '#lib/AgentPicker.svelte';
 	import { message } from '#lib/format.ts';
-	import Icon from '#lib/Icon.svelte';
 	import StatusBadge from '#lib/StatusBadge.svelte';
 	import RunItem from '#lib/RunItem.svelte';
 	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
+	import { runNote } from '#lib/runs.ts';
 
 	type Filter = 'all' | 'active' | 'review';
 
@@ -17,7 +18,9 @@
 	// "Run" on the Tasks page links here with the task as the prompt.
 	let form = $state({
 		project_id: Number(page.url.searchParams.get('project')) || 0,
-		prompt: page.url.searchParams.get('prompt') ?? ''
+		prompt: page.url.searchParams.get('prompt') ?? '',
+		provider: '' as Provider | '',
+		model: ''
 	});
 	let images = $state<PromptImage[]>([]);
 	let busy = $state(false);
@@ -36,12 +39,17 @@
 		}
 	}
 
-	async function create(e: SubmitEvent) {
-		e.preventDefault();
+	async function create() {
 		busy = true;
 		error = '';
 		try {
-			await api.createRun({ ...form, images });
+			await api.createRun({
+				project_id: form.project_id,
+				prompt: form.prompt,
+				images,
+				provider: form.provider || undefined,
+				model: form.model.trim() || undefined
+			});
 			form.prompt = '';
 			images = [];
 			await load();
@@ -62,6 +70,7 @@
 	$effect(() => {
 		if (!form.project_id && ready.length) form.project_id = ready[0].id;
 	});
+	const selected = $derived(ready.find((p) => p.id === form.project_id));
 
 	const matches: Record<Filter, (t: AgentRun) => boolean> = {
 		all: () => true,
@@ -97,21 +106,29 @@
 	</div>
 </div>
 
-<form class="card new" onsubmit={create}>
-	<PromptInput rows={2} bind:value={form.prompt} bind:images required />
-	<div class="row">
-		<select bind:value={form.project_id} required aria-label="Project">
-			{#each ready as p (p.id)}
-				<option value={p.id}>{p.name}</option>
-			{:else}
-				<option value={0} disabled>No ready projects</option>
-			{/each}
-		</select>
-		<button class="primary" disabled={busy || !form.project_id}>
-			<Icon name="plus" size={16} /> Queue run
-		</button>
-	</div>
-</form>
+<div class="new">
+	<PromptInput
+		rows={2}
+		bind:value={form.prompt}
+		bind:images
+		draftKey="runs"
+		{busy}
+		disabledReason={loaded && !ready.length ? 'No project is ready: add one, or wait for its clone.' : ''}
+		note={runNote(selected)}
+		onsubmit={create}
+	>
+		{#snippet controls()}
+			<select class="project" bind:value={form.project_id} aria-label="Project" title="The project it works on">
+				{#each ready as p (p.id)}
+					<option value={p.id}>{p.name}</option>
+				{:else}
+					<option value={0} disabled>No ready projects</option>
+				{/each}
+			</select>
+			<AgentPicker bind:provider={form.provider} bind:model={form.model} />
+		{/snippet}
+	</PromptInput>
+</div>
 
 {#if error}<p class="error">{error}</p>{/if}
 
@@ -156,21 +173,14 @@
 
 <style>
 	.new {
-		display: flex;
-		flex-direction: column;
-		gap: 0.6rem;
 		margin-bottom: 1.5rem;
 	}
-	.row {
-		display: flex;
-		gap: 0.6rem;
-		justify-content: flex-end;
-		flex-wrap: wrap;
-	}
-	.row button {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
+	.project {
+		max-width: 12rem;
+		padding: 0.2rem 0.45rem;
+		font-size: 0.78rem;
+		border-radius: 6px;
+		background: var(--muted-bg);
 	}
 	.filters {
 		display: flex;

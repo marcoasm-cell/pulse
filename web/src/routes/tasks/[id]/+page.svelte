@@ -8,9 +8,13 @@
 		type Project,
 		type PulseTask,
 		type PulseTaskInput,
+		type Provider,
 		type TaskStatus
 	} from '#lib/api.ts';
+	import AgentPicker from '#lib/AgentPicker.svelte';
+	import { loadDraft, saveDraft } from '#lib/drafts.ts';
 	import { message, timeAgo } from '#lib/format.ts';
+	import { runBlocked, runNote } from '#lib/runs.ts';
 	import Icon from '#lib/Icon.svelte';
 	import RunItem from '#lib/RunItem.svelte';
 	import PromptInput, { type PromptImage } from '#lib/PromptInput.svelte';
@@ -32,6 +36,8 @@
 
 	let prompt = $state('');
 	let images = $state<PromptImage[]>([]);
+	let provider = $state<Provider | ''>('');
+	let model = $state('');
 	let queueing = $state(false);
 
 	async function load() {
@@ -64,9 +70,10 @@
 		return () => clearInterval(timer);
 	});
 
-	// The run form starts from the task, until the user types their own prompt.
+	// The run form starts from the draft left, or from the task, until the user
+	// types their own prompt.
 	$effect(() => {
-		if (task && !prompt) prompt = taskPrompt(task);
+		if (task && !prompt) prompt = loadDraft(`task-${task.id}`) || taskPrompt(task);
 	});
 
 	async function save(changes: PulseTaskInput) {
@@ -105,14 +112,22 @@
 		}
 	}
 
-	async function queue(e: SubmitEvent) {
-		e.preventDefault();
+	async function queue() {
 		if (!task) return;
 		queueing = true;
 		error = '';
 		try {
-			await api.createRun({ project_id: task.project_id, prompt, task_id: task.id, images });
+			await api.createRun({
+				project_id: task.project_id,
+				prompt,
+				task_id: task.id,
+				images,
+				provider: provider || undefined,
+				model: model.trim() || undefined
+			});
 			images = [];
+			// Queued: what's left in the box isn't a draft any more.
+			saveDraft(`task-${task.id}`, '');
 			await refresh();
 		} catch (err) {
 			error = message(err);
@@ -207,17 +222,22 @@
 	</div>
 
 	<h2>Runs</h2>
-	<form class="card run" onsubmit={queue}>
-		<PromptInput rows={4} bind:value={prompt} bind:images required placeholder="" />
-		<div class="buttons">
-			{#if project && project.status !== 'ready'}
-				<span class="muted small">The project is {project.status}.</span>
-			{/if}
-			<button class="primary" disabled={queueing || project?.status !== 'ready'}>
-				<Icon name="runs" size={16} /> Queue run
-			</button>
-		</div>
-	</form>
+	<div class="run">
+		<PromptInput
+			rows={3}
+			bind:value={prompt}
+			bind:images
+			placeholder=""
+			draftKey="task-{id}"
+			draftDefault={task ? taskPrompt(task) : ''}
+			busy={queueing}
+			disabledReason={project ? runBlocked(project) : ''}
+			note={runNote(project)}
+			onsubmit={queue}
+		>
+			{#snippet controls()}<AgentPicker bind:provider bind:model />{/snippet}
+		</PromptInput>
+	</div>
 
 	<ul class="card runs">
 		{#each runs as r (r.id)}
@@ -308,15 +328,7 @@
 		margin-bottom: 0.75rem;
 	}
 	.run {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
 		margin-bottom: 1rem;
-	}
-	.run .buttons button {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
 	}
 	.runs {
 		margin: 0;

@@ -143,6 +143,57 @@ class ChatsTest < ActionDispatch::IntegrationTest
     FileUtils.rm_rf(Sandbox.home_for(workspace))
   end
 
+  test "images attached to a message are given to the agent and kept" do
+    png = "\x89PNG\r\n\x1a\nfake".b
+    post "/api/chats", params: { project_id: @project.id, message: "what's this?",
+      images: [ { data: "data:image/png;base64,#{Base64.strict_encode64(png)}" } ] }, headers: auth(@token), as: :json
+    assert_response :created
+    chat = response.parsed_body
+    sent = chat["messages"].first
+    assert_equal 1, sent["image_count"]
+    assert_equal [ "completed", "nothing to do" ], chat["messages"].last.values_at("status", "content")
+
+    get "/api/chats/#{chat["id"]}/messages/#{sent["id"]}/images/0", headers: auth(@token)
+    assert_response :success
+    assert_equal "image/png", response.media_type
+    assert_equal png, response.body.b
+    get "/api/chats/#{chat["id"]}/messages/#{sent["id"]}/images/1", headers: auth(@token)
+    assert_response :not_found
+    get "/api/chats/#{chat["id"]}/messages/#{sent["id"]}/images/0", headers: auth(register(email: "bo@example.com")["token"])
+    assert_response :not_found
+
+    message = ChatMessage.find(sent["id"])
+    dir = ChatResponder.images_dir(message.chat, message)
+    assert_includes ChatResponder.build_prompt(message.chat, message), "- #{dir}/image-1.png"
+    assert_includes ChatResponder.resume_prompt(message.chat, message), "- #{dir}/image-1.png"
+    refute dir.exist?, "removed once the agent replied"
+
+    post "/api/chats/#{chat["id"]}/messages", params: { message: "and this?",
+      images: [ { content_type: "text/plain", data: Base64.strict_encode64("hi") } ] }, headers: auth(@token), as: :json
+    assert_response :bad_request
+  end
+
+  test "the reply is read from Claude Code's events as it's written" do
+    events = [
+      { type: "system", subtype: "init" },
+      { type: "stream_event", event: { type: "message_start" } },
+      { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Let me " } } },
+      { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "look." } } }
+    ]
+    output = -> { events.map(&:to_json).join("\n") }
+    assert_equal "Let me look.", ChatResponder.reply_text("#{output.call}\n{\"type\":\"stream_ev"), "without the line being written"
+
+    events << { type: "assistant", message: { content: [ { type: "text", text: "Let me look." }, { type: "tool_use", name: "Read" } ] } }
+    events << { type: "stream_event", event: { type: "message_start" } }
+    events << { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "It's a" } } }
+    assert_equal "Let me look.\n\nIt's a", ChatResponder.reply_text(output.call)
+
+    events << { type: "result", subtype: "success", is_error: false, result: "It's a CLI." }
+    assert_equal "It's a CLI.", ChatResponder.reply_text(output.call), "the final answer once it's there"
+
+    assert_equal "resumed abc\nnothing to do\n", ChatResponder.reply_text("resumed abc\nnothing to do\n"), "other output as it is"
+  end
+
   test "needs a message and a cloned project" do
     start_chat(" ")
     assert_response :bad_request

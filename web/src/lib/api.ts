@@ -419,6 +419,8 @@ export interface ChatMessage {
   // An assistant message is pending while the agent writes it.
   status: "pending" | "completed" | "failed" | "cancelled";
   error: string | null;
+  // Images attached to a user's message; see api.chatImage.
+  image_count: number;
   created_at: string;
   finished_at: string | null;
   // The run started from the chat that this message shows; content is its
@@ -622,9 +624,15 @@ export const api = {
     prompt: string;
     parent_run_id?: number;
     task_id?: number;
+    // Default to the parent's, then to the user's settings.
+    provider?: Provider;
+    model?: string;
     // Attached to the prompt, data base64 (or a data: URL).
     images?: RunImageInput[];
   }) => request<AgentRun>("POST", "/agent_runs", r),
+  // Only while the run is queued; an empty model is the default one.
+  updateRun: (id: number, r: { prompt?: string; model?: string | null }) =>
+    request<AgentRun>("PATCH", `/agent_runs/${id}`, r),
   // An image attached to a run's prompt (position from 0), as a blob: URL to
   // revoke when done with it.
   runImage: async (id: number, position: number) => {
@@ -649,14 +657,24 @@ export const api = {
   chat: (id: number) => request<Chat>("GET", `/chats/${id}`),
   // Starts a chat with its first message; the reply is written in the background.
   // Without a project_id, a general chat.
-  createChat: (c: { project_id: number | null; message: string }) =>
+  createChat: (c: { project_id: number | null; message: string; images?: RunImageInput[] }) =>
     request<Chat>("POST", "/chats", c),
-  sendChatMessage: (id: number, message: string) =>
-    request<Chat>("POST", `/chats/${id}/messages`, { message }),
+  // The images are given to the agent with the message, as for runs.
+  sendChatMessage: (id: number, message: string, images?: RunImageInput[]) =>
+    request<Chat>("POST", `/chats/${id}/messages`, { message, images }),
   // Queues a run that carries out what was discussed. A general chat needs the
   // project, and is about it from then on.
-  runChat: (id: number, r: { instructions: string; project_id?: number }) =>
+  runChat: (id: number, r: { instructions: string; project_id?: number; images?: RunImageInput[] }) =>
     request<Chat>("POST", `/chats/${id}/run`, r),
+  // An image attached to a chat message (position from 0), as a blob: URL to
+  // revoke when done with it.
+  chatImage: async (chatId: number, messageId: number, position: number) => {
+    const res = await fetch(apiUrl(`/api/chats/${chatId}/messages/${messageId}/images/${position}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
   cancelChat: (id: number) => request<Chat>("POST", `/chats/${id}/cancel`),
   renameChat: (id: number, title: string) =>
     request<Chat>("PATCH", `/chats/${id}`, { title }),
