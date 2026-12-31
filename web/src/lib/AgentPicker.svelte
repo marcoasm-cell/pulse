@@ -21,7 +21,7 @@
 			return [];
 		}));
 	}
-	// After the token changes, as the list depends on it.
+	// After the lists are edited in the settings.
 	export function forgetModels() {
 		for (const p of Object.keys(models) as Provider[]) delete models[p];
 	}

@@ -66,6 +66,8 @@ export interface Settings {
   provider: Provider;
   model: string | null;
   has_token: boolean;
+  // The models suggested for each provider: the user's own list or the default one.
+  models: Record<Provider, ModelInfo[]>;
   updated_at: string;
 }
 
@@ -81,6 +83,8 @@ export interface SettingsInput {
   model?: string;
   token?: string;
   clear_token?: boolean;
+  // Replaces the suggested models of these providers; null restores the default list.
+  models?: Partial<Record<Provider, ModelInfo[] | null>>;
 }
 
 export interface Project {

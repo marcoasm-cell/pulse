@@ -72,6 +72,16 @@
 	let picker = $state<HTMLInputElement>();
 	let dragging = $state(false);
 	let imageError = $state('');
+	// On a touch screen there's no Shift+Enter: Enter is a new line and the
+	// button sends.
+	let touch = $state(false);
+	$effect(() => {
+		const query = matchMedia('(pointer: coarse)');
+		touch = query.matches;
+		const change = () => (touch = query.matches);
+		query.addEventListener('change', change);
+		return () => query.removeEventListener('change', change);
+	});
 
 	const running = $derived(modes && mode === 'run');
 	const withImages = $derived(images !== undefined);
@@ -106,7 +116,7 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && !running))) {
+		if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && !running && !touch))) {
 			e.preventDefault();
 			if (canSend) onsubmit();
 		} else if (e.key === 'Escape' && replying && onstop) {
@@ -152,6 +162,7 @@
 			bind:this={textarea}
 			bind:value
 			rows="1"
+			enterkeyhint={running || touch ? 'enter' : 'send'}
 			{placeholder}
 			aria-label={running ? 'Run instructions' : 'Message'}
 			{onkeydown}
@@ -451,6 +462,43 @@
 	@media (max-width: 600px) {
 		.hint {
 			display: none;
+		}
+		/* 16px keeps iOS from zooming in on focus; leave room for the keyboard. */
+		textarea {
+			font-size: 16px;
+			padding: 0.7rem 0.8rem 0.25rem;
+			max-height: 40dvh;
+		}
+		/* What the chat is about on its own line, the switch and buttons under it. */
+		.footer {
+			flex-wrap: wrap;
+			row-gap: 0.4rem;
+			padding: 0.3rem 0.4rem 0.4rem 0.6rem;
+		}
+		.context {
+			order: -1;
+			flex-basis: 100%;
+			margin-right: 0;
+			overflow: hidden;
+		}
+		.context:empty {
+			display: none;
+		}
+		.footer > :last-child {
+			margin-left: auto;
+		}
+		/* Bigger touch targets. */
+		.modes button {
+			padding: 0.35rem 0.75rem;
+			font-size: 0.85rem;
+		}
+		.attach,
+		.round {
+			width: 2.5rem;
+			height: 2.5rem;
+		}
+		.run-button {
+			height: 2.5rem;
 		}
 	}
 </style>

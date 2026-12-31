@@ -10,7 +10,7 @@
 	} from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
 	import AddGitHost from '#lib/AddGitHost.svelte';
-	import { forgetModels, loadModels } from '#lib/AgentPicker.svelte';
+	import { forgetModels } from '#lib/AgentPicker.svelte';
 	import { gitHostService } from '#lib/gitHosts.ts';
 	import IntegrationCard from '#lib/IntegrationCard.svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -33,10 +33,51 @@
 	let integrations = $state<Integration[]>([]);
 	let hosts = $state<GitHost[]>([]);
 
+	// The suggested models of each provider, as edited; a provider in `resetModels`
+	// goes back to the default list when saved.
+	let modelLists = $state<Record<Provider, ModelInfo[]>>({ claude_code: [], gemini: [] });
+	let resetModels = $state<Provider[]>([]);
+
 	function fill(s: Settings) {
 		settings = s;
 		form = { provider: s.provider, model: s.model ?? '', token: '' };
 		clearToken = false;
+		modelLists = {
+			claude_code: s.models.claude_code.map((m) => ({ ...m })),
+			gemini: s.models.gemini.map((m) => ({ ...m }))
+		};
+		resetModels = [];
+	}
+
+	function addModel() {
+		modelLists[form.provider].push({ id: '', name: '' });
+		resetModels = resetModels.filter((p) => p !== form.provider);
+		saved = false;
+	}
+
+	function removeModel(i: number) {
+		modelLists[form.provider].splice(i, 1);
+		resetModels = resetModels.filter((p) => p !== form.provider);
+		saved = false;
+	}
+
+	function restoreModels() {
+		if (!resetModels.includes(form.provider)) resetModels = [...resetModels, form.provider];
+		saved = false;
+	}
+
+	// Only the lists that changed are sent, so the others keep following the defaults.
+	function changedModels(): SettingsInput['models'] | undefined {
+		if (!settings) return undefined;
+		const changes: NonNullable<SettingsInput['models']> = {};
+		for (const p of Object.keys(modelLists) as Provider[]) {
+			const list = modelLists[p]
+				.map((m) => ({ id: m.id.trim(), name: m.name.trim() || m.id.trim() }))
+				.filter((m) => m.id);
+			if (resetModels.includes(p)) changes[p] = null;
+			else if (JSON.stringify(list) !== JSON.stringify(settings.models[p])) changes[p] = list;
+		}
+		return Object.keys(changes).length ? changes : undefined;
 	}
 
 	$effect(() => {
@@ -46,15 +87,7 @@
 	});
 
 	// Suggestions for the chosen provider's model; any other can still be typed.
-	let suggestions = $state<ModelInfo[]>([]);
-	$effect(() => {
-		const p = form.provider;
-		suggestions = [];
-		if (!settings) return;
-		loadModels(p).then((list) => {
-			if (p === form.provider) suggestions = list;
-		});
-	});
+	const suggestions = $derived(modelLists[form.provider].filter((m) => m.id.trim()));
 
 	function updateIntegration(source: Integration['source'], i: Integration | null) {
 		integrations = [...integrations.filter((x) => x.source !== source), ...(i ? [i] : [])];
@@ -76,10 +109,11 @@
 		const body: SettingsInput = { provider: form.provider, model: form.model };
 		if (clearToken) body.clear_token = true;
 		else if (form.token) body.token = form.token;
+		const models = changedModels();
+		if (models) body.models = models;
 		try {
-			const tokenChanged = !!body.clear_token || !!body.token;
 			fill(await api.updateSettings(body));
-			if (tokenChanged) forgetModels();
+			if (models) forgetModels();
 			saved = true;
 		} catch (err) {
 			error = message(err);
@@ -118,6 +152,40 @@
 				</datalist>
 				<span class="muted hint">Optional, e.g. claude-sonnet-5-5. Empty uses the CLI's default.</span>
 			</label>
+			<div class="models">
+				<div class="row models-head">
+					<span class="label">Suggested models</span>
+					<span class="muted hint">
+						Offered in the model pickers for {providers.find((p) => p.id === form.provider)?.name}; any
+						other can still be typed.
+					</span>
+				</div>
+				{#if resetModels.includes(form.provider)}
+					<p class="muted hint">The default list will be restored when you save.</p>
+				{:else}
+					<ul>
+						{#each modelLists[form.provider] as m, i (i)}
+							<li>
+								<input bind:value={m.id} placeholder="Model id, e.g. claude-sonnet-5-5" aria-label="Model id" />
+								<input bind:value={m.name} placeholder="Display name (optional)" aria-label="Display name" />
+								<button
+									type="button"
+									class="remove"
+									onclick={() => removeModel(i)}
+									aria-label="Remove {m.name || m.id || 'model'}"
+									title="Remove">×</button
+								>
+							</li>
+						{:else}
+							<li class="muted hint">No suggested models.</li>
+						{/each}
+					</ul>
+				{/if}
+				<div class="row">
+					<button type="button" onclick={addModel}>+ Add model</button>
+					<button type="button" class="link" onclick={restoreModels}>Restore defaults</button>
+				</div>
+			</div>
 			<label>
 				<span class="row">
 					API token
@@ -288,6 +356,58 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: 0.75rem;
+	}
+	.models {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	.models-head {
+		flex-wrap: wrap;
+	}
+	.models .label {
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	.models ul {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.models li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.models li.hint {
+		display: block;
+	}
+	.remove {
+		padding: 0.3rem 0.6rem;
+		line-height: 1;
+	}
+	.link {
+		background: none;
+		border: none;
+		color: var(--muted);
+		text-decoration: underline;
+		padding: 0;
+	}
+	@media (max-width: 640px) {
+		.models li {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.models li input:nth-child(2) {
+			grid-column: 1;
+			grid-row: 2;
+		}
+		.models li .remove {
+			grid-row: 1 / span 2;
+		}
 	}
 	.ok {
 		color: var(--ok);

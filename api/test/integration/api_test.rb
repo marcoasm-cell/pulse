@@ -67,43 +67,52 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
-  test "models come from the provider's API, or a fixed list" do
+  test "models come from the settings, or a default list" do
     token = register["token"]
-    settings = User.last.settings
     get "/api/me/models", headers: auth(token)
     assert_response :ok
-    assert_equal ProviderModels::FALLBACK["claude_code"].map { |m| m[:id] }, response.parsed_body.map { |m| m["id"] }
+    assert_equal ProviderModels::DEFAULTS["claude_code"].map { |m| m[:id] }, response.parsed_body.map { |m| m["id"] }
+    get "/api/me/models", params: { provider: "gemini" }, headers: auth(token)
+    assert_equal ProviderModels::DEFAULTS["gemini"].map { |m| m[:id] }, response.parsed_body.map { |m| m["id"] }
     get "/api/me/models", params: { provider: "nope" }, headers: auth(token)
     assert_response :bad_request
+    get "/api/me/settings", headers: auth(token)
+    assert_equal ProviderModels::DEFAULTS["gemini"].size, response.parsed_body["models"]["gemini"].size
 
-    Trackers.transport = FakeTransport.new(
-      "GET api.anthropic.com/v1/models" => [ 200, { data: [ { id: "claude-x", display_name: "Claude X" } ], has_more: false } ],
-      "GET generativelanguage.googleapis.com/v1beta/models" => [ 200, { models: [
-        { name: "models/gemini-x", displayName: "Gemini X", supportedGenerationMethods: [ "generateContent" ] },
-        { name: "models/embedding-x", supportedGenerationMethods: [ "embedContent" ] }
-      ] } ]
-    )
-    settings.update!(token: "sk-ant-api-key")
-    get "/api/me/models", headers: auth(token)
-    assert_equal [ { "id" => "claude-x", "name" => "Claude X" } ], response.parsed_body
-    assert_equal "sk-ant-api-key", Trackers.transport.requests.last[:headers]["x-api-key"]
-    # Not sent to another provider.
+    # A provider's list is replaced; blank ids are dropped and a missing name is the id.
+    put "/api/me/settings", params: { models: { gemini: [
+      { id: " gemini-x ", name: "Gemini X" }, { id: "gemini-y" }, { id: " ", name: "Blank" }
+    ] } }, headers: auth(token), as: :json
+    assert_response :ok
+    expected = [ { "id" => "gemini-x", "name" => "Gemini X" }, { "id" => "gemini-y", "name" => "gemini-y" } ]
+    assert_equal expected, response.parsed_body["models"]["gemini"]
+    assert_equal ProviderModels::DEFAULTS["claude_code"].size, response.parsed_body["models"]["claude_code"].size
     get "/api/me/models", params: { provider: "gemini" }, headers: auth(token)
-    assert_equal [], response.parsed_body
-    assert_equal 1, Trackers.transport.requests.size
+    assert_equal expected, response.parsed_body
+    # The token isn't involved, whatever the provider.
+    User.last.settings.update!(token: "sk-ant-api-key")
+    get "/api/me/models", params: { provider: "gemini" }, headers: auth(token)
+    assert_equal expected, response.parsed_body
 
-    settings.update!(provider: "gemini", token: "g-key")
-    get "/api/me/models", headers: auth(token)
-    assert_equal [ { "id" => "gemini-x", "name" => "Gemini X" } ], response.parsed_body
-    assert_equal "g-key", Trackers.transport.requests.last[:headers]["x-goog-api-key"]
+    # An empty list stays empty; null goes back to the defaults.
+    put "/api/me/settings", params: { models: { claude_code: [] } }, headers: auth(token), as: :json
+    assert_equal [], response.parsed_body["models"]["claude_code"]
+    put "/api/me/settings", params: { models: { claude_code: nil, gemini: nil } }, headers: auth(token), as: :json
+    assert_equal ProviderModels::DEFAULTS["claude_code"].size, response.parsed_body["models"]["claude_code"].size
+    assert_equal ProviderModels::DEFAULTS["gemini"].size, response.parsed_body["models"]["gemini"].size
 
-    # A token the API refuses (e.g. an OAuth one) gets the fixed list.
-    settings.update!(token: "sk-ant-oat-token")
-    Trackers.transport = FakeTransport.new({})
-    get "/api/me/models", params: { provider: "claude_code" }, headers: auth(token)
-    assert_equal ProviderModels::FALLBACK["claude_code"].size, response.parsed_body.size
-  ensure
-    Trackers.transport = nil
+    [
+      { models: "x" },
+      { models: { gemini: "x" } },
+      { models: { gemini: [ "x" ] } },
+      { models: { nope: [ { id: "a" } ] } },
+      { models: { gemini: [ { id: "a" }, { id: "a" } ] } },
+      { models: { gemini: [ { id: "a" * 201 } ] } }
+    ].each do |body|
+      put "/api/me/settings", params: body, headers: auth(token), as: :json
+      assert_response :bad_request, body.inspect
+    end
+    assert_equal({}, User.last.settings.reload.models)
   end
 
   test "runs" do
