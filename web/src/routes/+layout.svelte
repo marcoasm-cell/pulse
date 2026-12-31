@@ -46,6 +46,38 @@
 		navigator.serviceWorker.register('/service-worker.js', { type: dev ? 'module' : 'classic' });
 	});
 
+	// On phones the sidebar collapses into a full-screen menu behind a hamburger.
+	let menuOpen = $state(false);
+	let burger = $state<HTMLButtonElement>();
+
+	// Close the menu when navigating (also covers links inside the user menu).
+	$effect(() => {
+		void page.url.pathname;
+		menuOpen = false;
+	});
+
+	// While open, keep the page behind it from scrolling, and close it if the
+	// screen grows past the phone layout (e.g. rotating a tablet).
+	$effect(() => {
+		if (!menuOpen) return;
+		const root = document.documentElement;
+		const overflow = root.style.overflow;
+		root.style.overflow = 'hidden';
+		const wide = matchMedia('(min-width: 761px)');
+		const close = () => wide.matches && (menuOpen = false);
+		wide.addEventListener('change', close);
+		return () => {
+			root.style.overflow = overflow;
+			wide.removeEventListener('change', close);
+		};
+	});
+
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || !menuOpen) return;
+		menuOpen = false;
+		burger?.focus();
+	}
+
 	// In the desktop app, links to other sites open in the system browser.
 	function onclick(e: MouseEvent) {
 		const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
@@ -73,6 +105,7 @@
 </script>
 
 <svelte:document {onclick} />
+<svelte:window {onkeydown} />
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
@@ -81,23 +114,40 @@
 
 {#if session.user}
 	<div class="shell">
-		<aside>
-			<a href="/" class="brand"><Logo live={running > 0} /> Pulse</a>
-			<nav>
-				{#each visibleNav as item (item.href)}
-					<a href={item.href} class:active={active(item.href)}>
-						<Icon name={item.icon} />
-						<span class="label">{item.label}</span>
-						{#if item.href === '/runs' && running + queued > 0}
-							<span class="count" class:live={running > 0} title="{running} running, {queued} queued">
-								{#if running > 0}<span class="pulse-dot"></span>{/if}
-								{running + queued}
-							</span>
-						{/if}
-					</a>
-				{/each}
-			</nav>
-			<div class="me"><UserMenu /></div>
+		<aside class:open={menuOpen}>
+			<div class="top">
+				<a href="/" class="brand"><Logo live={running > 0} /> Pulse</a>
+				<button
+					class="burger"
+					aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+					aria-expanded={menuOpen}
+					aria-controls="sidebar-menu"
+					bind:this={burger}
+					onclick={() => (menuOpen = !menuOpen)}
+				>
+					<Icon name={menuOpen ? 'x' : 'menu'} size={22} />
+					{#if !menuOpen && running + queued > 0}
+						<span class="badge" class:live={running > 0}></span>
+					{/if}
+				</button>
+			</div>
+			<div class="drawer" id="sidebar-menu">
+				<nav>
+					{#each visibleNav as item (item.href)}
+						<a href={item.href} class:active={active(item.href)} onclick={() => (menuOpen = false)}>
+							<Icon name={item.icon} />
+							<span class="label">{item.label}</span>
+							{#if item.href === '/runs' && running + queued > 0}
+								<span class="count" class:live={running > 0} title="{running} running, {queued} queued">
+									{#if running > 0}<span class="pulse-dot"></span>{/if}
+									{running + queued}
+								</span>
+							{/if}
+						</a>
+					{/each}
+				</nav>
+				<div class="me"><UserMenu /></div>
+			</div>
 		</aside>
 		<main>
 			{#key page.url.pathname}
@@ -138,6 +188,21 @@
 		letter-spacing: -0.03em;
 		color: var(--text);
 		text-decoration: none;
+	}
+	.top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.burger {
+		display: none;
+	}
+	.drawer {
+		display: flex;
+		flex-direction: column;
+		gap: 1.5rem;
+		flex: 1;
+		min-height: 0;
 	}
 	nav {
 		display: flex;
@@ -232,33 +297,85 @@
 		.shell {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		/* Phones: a slim top bar with the brand and a hamburger that opens
+		   the navigation as a full-screen menu. */
 		aside {
 			position: sticky;
-			z-index: 10;
+			z-index: 30;
 			height: auto;
-			flex-direction: row;
-			align-items: center;
-			gap: 0.5rem;
-			padding: 0.5rem 1rem;
+			gap: 0;
+			padding: 0;
 			border-right: none;
 			border-bottom: 1px solid var(--border);
 		}
-		nav {
-			flex-direction: row;
-			flex: 1;
+		.top {
+			min-height: 3.5rem;
+			padding: 0.4rem 0.5rem 0.4rem 1rem;
 		}
-		nav a {
-			padding: 0.45rem 0.6rem;
-		}
-		nav a .label {
-			display: none;
-		}
-		nav a.active::before {
-			display: none;
-		}
-		.me {
+		.burger {
+			position: relative;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 2.75rem;
+			height: 2.75rem;
 			padding: 0;
 			border: none;
+			border-radius: 10px;
+			background: none;
+			color: var(--text);
+		}
+		.burger:hover,
+		.burger:focus-visible {
+			background: var(--muted-bg);
+		}
+		/* Hint at queued/running work while the menu is closed. */
+		.badge {
+			position: absolute;
+			top: 0.55rem;
+			right: 0.55rem;
+			width: 0.5rem;
+			height: 0.5rem;
+			border-radius: 50%;
+			background: var(--muted);
+			box-shadow: 0 0 0 2px var(--surface);
+		}
+		.badge.live {
+			background: var(--info);
+		}
+		.drawer {
+			display: none;
+		}
+		aside.open {
+			position: fixed;
+			inset: 0;
+			height: 100vh;
+			height: 100dvh;
+			border-bottom: none;
+		}
+		aside.open .top {
+			border-bottom: 1px solid var(--border);
+		}
+		aside.open .drawer {
+			display: flex;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+			animation: drawer-in 0.18s ease-out;
+		}
+		@keyframes drawer-in {
+			from {
+				opacity: 0;
+				transform: translateY(-6px);
+			}
+		}
+		nav a {
+			gap: 0.9rem;
+			padding: 0.8rem 0.9rem;
+			font-size: 1.05rem;
+		}
+		nav a.active::before {
+			left: -1rem;
 		}
 		main {
 			padding: 1.5rem 1rem 2rem;
