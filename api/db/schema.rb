@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -250,6 +250,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_000001) do
     t.text "model"
     t.binary "token_encrypted"
     t.timestamptz "updated_at", default: -> { "now()" }, null: false
+    t.jsonb "models", default: {}, null: false
     t.check_constraint "provider = ANY (ARRAY['claude_code'::text, 'gemini'::text])", name: "user_settings_provider_check"
   end
 
