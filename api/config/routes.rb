@@ -8,6 +8,7 @@ Rails.application.routes.draw do
     resource :me, only: %i[show update], controller: "me" do
       get "settings" => "me#settings"
       put "settings" => "me#update_settings"
+      get "models" => "me#models"
       get "integrations" => "integrations#index"
       put "integrations/:source" => "integrations#update"
       get "integrations/:source/projects" => "integrations#projects"

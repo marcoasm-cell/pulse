@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { api, type Provider, type Settings } from './api';
+	import { api, type ModelInfo, type Provider, type Settings } from './api';
 
 	export const PROVIDER_NAMES: Record<Provider, string> = { claude_code: 'Claude Code', gemini: 'Gemini' };
 
@@ -11,6 +11,19 @@
 			return null;
 		});
 		return defaults;
+	}
+
+	// The models to suggest for each provider, loaded once; [] if they can't be.
+	const models: Partial<Record<Provider, Promise<ModelInfo[]>>> = {};
+	export function loadModels(provider: Provider) {
+		return (models[provider] ??= api.models(provider).catch(() => {
+			delete models[provider];
+			return [];
+		}));
+	}
+	// After the token changes, as the list depends on it.
+	export function forgetModels() {
+		for (const p of Object.keys(models) as Provider[]) delete models[p];
 	}
 </script>
 
@@ -44,6 +57,19 @@
 	const modelPlaceholder = $derived(
 		defaultModel && (provider === '' || provider === defaultProvider) ? defaultModel : 'Default model'
 	);
+
+	// Suggestions for the provider the run will use; any other model can still be typed.
+	const listId = $props.id();
+	const modelProvider = $derived(provider || defaultProvider);
+	let suggestions = $state<ModelInfo[]>([]);
+	$effect(() => {
+		const p = modelProvider;
+		suggestions = [];
+		if (!p) return;
+		loadModels(p).then((list) => {
+			if (p === modelProvider) suggestions = list;
+		});
+	});
 </script>
 
 <span class="picker">
@@ -58,6 +84,7 @@
 	<input
 		class="model"
 		bind:value={model}
+		list={listId}
 		{disabled}
 		placeholder={modelPlaceholder}
 		aria-label="Model"
@@ -68,6 +95,9 @@
 			if (e.key === 'Enter') e.preventDefault();
 		}}
 	/>
+	<datalist id={listId}>
+		{#each suggestions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+	</datalist>
 </span>
 
 <style>
