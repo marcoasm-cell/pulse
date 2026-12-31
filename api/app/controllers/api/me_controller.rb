@@ -22,6 +22,15 @@ class Api::MeController < Api::BaseController
     render json: current_user.settings
   end
 
+  # GET ?provider= (default the user's): the models to suggest for it, listed
+  # by its API with the user's token, or a fixed list. [{id, name}]
+  def models
+    s = current_user.settings
+    provider = params[:provider].presence || s.provider
+    bad_request!("provider must be one of: #{UserSettings::PROVIDERS.join(", ")}") unless UserSettings::PROVIDERS.include?(provider)
+    render json: ProviderModels.list(provider, s.token)
+  end
+
   # PUT {provider?, model?, token?, clear_token?}
   # An empty model clears it; the token is never sent back. The provider token
   # is the user's own, in every organization; git and tracker credentials are

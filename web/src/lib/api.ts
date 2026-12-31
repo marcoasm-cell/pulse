@@ -69,6 +69,12 @@ export interface Settings {
   updated_at: string;
 }
 
+// A model to suggest for a provider (api.models).
+export interface ModelInfo {
+  id: string;
+  name: string;
+}
+
 // Tokens are write-only: send one to replace it, or clear_* to remove it.
 export interface SettingsInput {
   provider?: Provider;
@@ -490,6 +496,9 @@ export const api = {
   settings: () => request<Settings>("GET", "/me/settings"),
   updateSettings: (s: SettingsInput) =>
     request<Settings>("PUT", "/me/settings", s),
+  // Listed by the provider's API with the user's token, or a fixed list.
+  models: (provider: Provider) =>
+    request<ModelInfo[]>("GET", `/me/models?provider=${provider}`),
 
   organizations: () => request<Organization[]>("GET", "/organizations"),
   // The user becomes its admin.

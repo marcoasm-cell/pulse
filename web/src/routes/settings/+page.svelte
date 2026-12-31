@@ -3,12 +3,14 @@
 		api,
 		type GitHost,
 		type Integration,
+		type ModelInfo,
 		type Provider,
 		type Settings,
 		type SettingsInput
 	} from '#lib/api.ts';
 	import { message } from '#lib/format.ts';
 	import AddGitHost from '#lib/AddGitHost.svelte';
+	import { forgetModels, loadModels } from '#lib/AgentPicker.svelte';
 	import { gitHostService } from '#lib/gitHosts.ts';
 	import IntegrationCard from '#lib/IntegrationCard.svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -43,6 +45,17 @@
 		api.gitHosts().then((list) => (hosts = list), (err) => (error = message(err)));
 	});
 
+	// Suggestions for the chosen provider's model; any other can still be typed.
+	let suggestions = $state<ModelInfo[]>([]);
+	$effect(() => {
+		const p = form.provider;
+		suggestions = [];
+		if (!settings) return;
+		loadModels(p).then((list) => {
+			if (p === form.provider) suggestions = list;
+		});
+	});
+
 	function updateIntegration(source: Integration['source'], i: Integration | null) {
 		integrations = [...integrations.filter((x) => x.source !== source), ...(i ? [i] : [])];
 	}
@@ -64,7 +77,9 @@
 		if (clearToken) body.clear_token = true;
 		else if (form.token) body.token = form.token;
 		try {
+			const tokenChanged = !!body.clear_token || !!body.token;
 			fill(await api.updateSettings(body));
+			if (tokenChanged) forgetModels();
 			saved = true;
 		} catch (err) {
 			error = message(err);
@@ -97,7 +112,10 @@
 			</div>
 			<label>
 				Model
-				<input bind:value={form.model} placeholder="Provider default" />
+				<input bind:value={form.model} list="model-suggestions" placeholder="Provider default" />
+				<datalist id="model-suggestions">
+					{#each suggestions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+				</datalist>
 				<span class="muted hint">Optional, e.g. claude-sonnet-5-5. Empty uses the CLI's default.</span>
 			</label>
 			<label>
