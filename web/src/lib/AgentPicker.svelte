@@ -58,8 +58,8 @@
 		defaultModel && (provider === '' || provider === defaultProvider) ? defaultModel : 'Default model'
 	);
 
-	// Suggestions for the provider the run will use; any other model can still be typed.
-	const listId = $props.id();
+	// The models set in the settings for the provider the run will use. A model
+	// not in the list (e.g. a queued run's) stays as an option so it isn't lost.
 	const modelProvider = $derived(provider || defaultProvider);
 	let suggestions = $state<ModelInfo[]>([]);
 	$effect(() => {
@@ -74,30 +74,26 @@
 
 <span class="picker">
 	{#if !modelOnly}
-		<select bind:value={provider} {disabled} aria-label="Agent" title="The agent that does the run">
+		<select
+			bind:value={provider}
+			onchange={() => (model = '')}
+			{disabled}
+			aria-label="Agent"
+			title="The agent that does the run"
+		>
 			<option value="">{defaultProvider ? PROVIDER_NAMES[defaultProvider] : 'Default agent'}</option>
 			{#each Object.entries(PROVIDER_NAMES) as [id, name] (id)}
 				{#if id !== defaultProvider}<option value={id}>{name}</option>{/if}
 			{/each}
 		</select>
 	{/if}
-	<input
-		class="model"
-		bind:value={model}
-		list={listId}
-		{disabled}
-		placeholder={modelPlaceholder}
-		aria-label="Model"
-		title="The model, e.g. claude-sonnet-5-5; empty for the default"
-		size="14"
-		onkeydown={(e) => {
-			// Not a way to submit the prompt's form by mistake.
-			if (e.key === 'Enter') e.preventDefault();
-		}}
-	/>
-	<datalist id={listId}>
+	<select class="model" bind:value={model} {disabled} aria-label="Model" title="The model; the default if none is chosen">
+		<option value="">{modelPlaceholder}</option>
+		{#if model && !suggestions.some((m) => m.id === model)}
+			<option value={model}>{model}</option>
+		{/if}
 		{#each suggestions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-	</datalist>
+	</select>
 </span>
 
 <style>
@@ -117,6 +113,7 @@
 		background: var(--muted-bg);
 	}
 	.model {
-		width: 9.5rem;
+		max-width: 11rem;
+		text-overflow: ellipsis;
 	}
 </style>
