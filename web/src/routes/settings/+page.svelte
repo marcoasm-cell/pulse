@@ -157,8 +157,7 @@
 				<div class="row models-head">
 					<span class="label">Suggested models</span>
 					<span class="muted hint">
-						Offered in the model pickers for {providers.find((p) => p.id === form.provider)?.name}; any
-						other can still be typed.
+						The models to choose from in runs and chats for {providers.find((p) => p.id === form.provider)?.name}.
 					</span>
 				</div>
 				{#if resetModels.includes(form.provider)}
