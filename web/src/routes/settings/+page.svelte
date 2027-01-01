@@ -148,7 +148,8 @@
 				Model
 				<input bind:value={form.model} list="model-suggestions" placeholder="Provider default" />
 				<datalist id="model-suggestions">
-					{#each suggestions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+					<!-- Not keyed by id: while one is typed it can be the same as another's. -->
+					{#each suggestions as m}<option value={m.id}>{m.name}</option>{/each}
 				</datalist>
 				<span class="muted hint">Optional, e.g. claude-sonnet-5-5. Empty uses the CLI's default.</span>
 			</label>
